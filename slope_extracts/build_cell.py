@@ -2,8 +2,8 @@
 
     python -m slope_extracts.build_cell <cell-id> --out <dir> [--dem <GeoTIFF> ...]
 
-Writes <dir>/<cell>/{t0-3m,t0-2m,t1-4}.json.gz and <dir>/<cell>/entry.json; a layer with no polygon
-has no file, its entry EMPTY. When any of those files
+Writes <dir>/<cell>/{t0-3m,t0-2m,t1-4}.json.gz, <dir>/<cell>/tile.img (see tile.py) and
+<dir>/<cell>/entry.json; a layer with no polygon has no file, its entry EMPTY. When any of those files
 would be over the deploy job's limits, the cell is split instead: <dir>/<cell>/<quarter>/<layer>.json.gz
 for its four 0.125-degree quarters, each the cell's polygons clipped to the quarter. A quarter's t0-2m
 still over a limit is left out (no file; its entry is LEFT_OUT); a quarter's other layer over one fails
@@ -26,7 +26,7 @@ import time
 from rasterio import Affine
 from rasterio.warp import transform_bounds
 
-from . import cellfile, classes, dem, grid, publish, recipe, site, sources
+from . import cellfile, classes, dem, grid, publish, recipe, site, sources, tile
 
 # The deploy job's limits per layer file: gzip bytes, and JSON bytes unpacked.
 MAX_FILE_BYTES = publish.MAX_FILE_BYTES
@@ -111,13 +111,16 @@ def build(cell_id, out_dir, dem_paths=None, log=print, today=None, source='3dep'
             body = {'quarters': _write_quarters(cell_id, cell_dir, tiers, log)}
         else:
             body = {'layers': _write_whole(cell_dir, encoded)}
+            del encoded
+        built = (today or datetime.date.today()).isoformat()
         entry = {
             'cell': cell_id,
             'recipe': recipe.RECIPE,
-            'built': (today or datetime.date.today()).isoformat(),
+            'built': built,
             'sources': fractions,
             'projects': projects,
             **body,
+            'tile': _write_tile(cell_id, cell_dir, built, body, log),
         }
         with open(os.path.join(cell_dir, 'entry.json'), 'w') as fh:
             json.dump(entry, fh, indent=1)
@@ -131,8 +134,19 @@ def build(cell_id, out_dir, dem_paths=None, log=print, today=None, source='3dep'
     else:
         sizes = 'quarters ' + '; '.join(f'{q}: ' + ', '.join(f'{n} {l["bytes"] / 1e6:.2f} MB' for n, l in v['layers'].items())
                                         for q, v in entry['quarters'].items())
-    log(f'{cell_id}: done in {time.monotonic() - t_start:.0f} s; {sizes}')
+    log(f'{cell_id}: done in {time.monotonic() - t_start:.0f} s; {sizes}; tile {entry["tile"]["bytes"] / 1e6:.2f} MB')
     return entry
+
+
+def _write_tile(cell_id, cell_dir, built, body, log):
+    """Compiles the cell's tile from its written t0-3m and t1-4 files into tile.img; the entry's `tile`.
+    A cell whose t0-3m and t1-4 hold no polygon has none (and no file)."""
+    files = tile.source_files(cell_dir, body)
+    size = 0
+    if files:
+        docs = (cellfile.loads(p.read_bytes()) for p in files)  # one file in memory at a time
+        size = tile.compile_tile(cell_id, built, docs, os.path.join(cell_dir, tile.FILE_NAME), log=log)
+    return {'bytes': size, 'version': tile.TILE_VERSION}
 
 
 def _encode(doc):
@@ -205,6 +219,7 @@ def _write_empty(cell_id, out_dir, today=None):
         'sources': {'lidar': 0, 'dem10m': 0, 'none': 1},
         'projects': [],
         'layers': {name: copy.deepcopy(EMPTY) for name in recipe.LAYERS},
+        'tile': {'bytes': 0, 'version': tile.TILE_VERSION},
     }
     with open(os.path.join(cell_dir, 'entry.json'), 'w') as fh:
         json.dump(entry, fh, indent=1)

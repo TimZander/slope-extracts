@@ -1,0 +1,27 @@
+Vendored mkgmap, used by the build job to compile each cell's tile (slope_extracts/tile.py)
+==========================================================================================
+
+These jars are redistributed unmodified. slope_extracts/tile.py pins each one's SHA-256 and checks it
+before every compile.
+
+mkgmap.jar
+    mkgmap, revision 4923. Licence: GNU General Public License version 2 (LICENSE-mkgmap.txt).
+    Source: svn -r 4923 http://svn.mkgmap.org.uk/mkgmap/trunk
+    (mirrored at https://github.com/openstreetmap/mkgmap). Project: https://www.mkgmap.org.uk/
+
+lib/fastutil-6.5.15-mkg.1b.jar
+    The mkgmap project's build of fastutil 6.5.15 (https://fastutil.di.unimi.it/), the one mkgmap
+    r4923 runs with. Licence: Apache License 2.0 (LICENSE-fastutil.txt).
+
+lib/osmpbf-1.3.3.jar
+    OSM-binary, tag v1.3.3: https://github.com/openstreetmap/OSM-binary/tree/v1.3.3
+    Licence: GNU Lesser General Public License version 3 (LICENSE-osmpbf.txt), which supplements the
+    GNU General Public License version 3 (LICENSE-GPL-3.txt).
+
+lib/protobuf-java-2.5.0.jar
+    Protocol Buffers for Java, protobuf-java 2.5.0, tag v2.5.0:
+    https://github.com/protocolbuffers/protobuf/tree/v2.5.0
+    Licence: BSD 3-clause (LICENSE-protobuf.txt).
+
+The tiles mkgmap writes are this pipeline's output, derived from the slope cells; see LICENSE.txt on the
+site for the elevation sources.
