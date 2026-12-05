@@ -63,6 +63,8 @@ test('content types are the ones wrangler gave', () => {
   assert.equal(contentType('404.html'), 'text/html')
   assert.equal(contentType('LICENSE.txt'), 'text/plain')
   assert.throws(() => contentType('index.js'), /content type/)
+  // Requirement: Files keep their content types ("A tile's type")
+  assert.equal(contentType('cells/158_-425/tile.img'), 'application/octet-stream')
 })
 
 // Requirement: The site lists its files' hashes (its form; "A deployed site"'s whole list is in

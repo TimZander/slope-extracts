@@ -80,7 +80,8 @@ def test_first_run_assembles_the_site(live, tmp_path):
     files = sorted(str(p.relative_to(out)) for p in out.rglob('*') if p.is_file())
     tiles = sorted(json.loads((out / 'manifest.json').read_text())['tiles'])
     assert files == sorted(['404.html', 'LICENSE.txt', f'cells/{DILLON}/t0-2m.json.gz', f'cells/{DILLON}/t0-3m.json.gz',
-                            f'cells/{DILLON}/t1-4.json.gz', f'tiles/{TILE}/overview.json.gz', 'manifest.json']
+                            f'cells/{DILLON}/t1-4.json.gz', f'cells/{DILLON}/tile.img', f'tiles/{TILE}/overview.json.gz',
+                            'manifest.json']
                            + [f'tiles/{t}/index.json' for t in tiles])
     assert len(tiles_of(out)['coverage']) == 464 and len(tiles) == 12
 
@@ -607,7 +608,7 @@ def test_a_cell_without_its_2m_layer_is_published_with_the_marker(live, tmp_path
     changed, out = run(tmp_path, live)
     assert changed is True
     cell_files = sorted(str(p.relative_to(out)) for p in (out / 'cells' / DILLON).rglob('*'))
-    assert cell_files == [f'cells/{DILLON}/t0-3m.json.gz', f'cells/{DILLON}/t1-4.json.gz']
+    assert cell_files == [f'cells/{DILLON}/t0-3m.json.gz', f'cells/{DILLON}/t1-4.json.gz', f'cells/{DILLON}/tile.img']
     e = tiles_of(out)['cells'][DILLON]
     assert e['layers']['t0-2m'] == LEFT_OUT
     assert e['layers']['t0-3m']['bytes'] > 0 and e['layers']['t1-4']['bytes'] > 0
@@ -718,6 +719,7 @@ def fake_split_cell(root, cell, tag=0, left_out=None, t4=None, projects=None):
     e['quarters'] = quarters
     if projects:
         e['projects'] = projects
+    e['tile'] = sitefake.write_tile(cdir, sitefake.FAKE_TILE)
     (cdir / 'entry.json').write_text(json.dumps(e))
     return cdir
 
@@ -749,7 +751,7 @@ def test_a_split_cell_is_published_under_quartered(live, tmp_path):
     assert list(r['cells']) == [OTHER]
     assert list(r['quartered']) == [DILLON]
     e = r['quartered'][DILLON]
-    assert set(e) == {'recipe', 'built', 'sources', 'projects', 'quarters'}
+    assert set(e) == {'recipe', 'built', 'sources', 'projects', 'quarters', 'tile'}
     assert list(e['quarters']) == QUARTERS
     for q in QUARTERS:
         assert set(e['quarters'][q]) == {'layers'}
@@ -992,13 +994,14 @@ def test_the_license_lists_a_split_cells_projects(live, tmp_path):
 # Requirement: The site holds at most 19,000 files ("Counting a split cell's files")
 def test_the_file_count_counts_a_split_cells_files(live, tmp_path, monkeypatch):
     split_artifact(tmp_path, 0, whole=[OTHER], split=[DILLON], left_out={QUARTERS[0]: ('t0-2m',)})
-    # 4 fixed files + 12 tile indexes + 2 tile overviews (DILLON's and OTHER's tiles) + 3 whole + 11 quarter files = 32
-    monkeypatch.setattr(site, 'MAX_SITE_FILES', 31)
-    with pytest.raises(RuntimeError, match='32 files'):
+    # 4 fixed files + 12 tile indexes + 2 tile overviews (DILLON's and OTHER's tiles) + 4 whole (3 layers and
+    # the compiled tile) + 12 split (11 quarter files and the compiled tile) = 34
+    monkeypatch.setattr(site, 'MAX_SITE_FILES', 33)
+    with pytest.raises(RuntimeError, match='34 files'):
         run(tmp_path, live)
-    monkeypatch.setattr(site, 'MAX_SITE_FILES', 32)
+    monkeypatch.setattr(site, 'MAX_SITE_FILES', 34)
     _c, out = run(tmp_path, live, 'site2')
-    assert len(deployed(out) | {'hashes.json'}) == 32
+    assert len(deployed(out) | {'hashes.json'}) == 34
 
 
 # CLAUDE.md: the plan and deploy jobs use only the standard library (the deploy job holds the token);
@@ -1066,7 +1069,8 @@ def test_a_run_after_a_run_reads_back_only_the_t1_4_files(live, tmp_path):
     hashes = json.loads(live.files['hashes.json'])['files']
     assert kept == {f'/cells/{DILLON}/{l}.json.gz': {'hash': hashes[f'/cells/{DILLON}/{l}.json.gz'],
                                                        'bytes': len(live.files[f'cells/{DILLON}/{l}.json.gz'])}
-                    for l in ('t0-3m', 't0-2m')}
+                    for l in ('t0-3m', 't0-2m')} | {f'/cells/{DILLON}/tile.img': {
+                        'hash': hashes[f'/cells/{DILLON}/tile.img'], 'bytes': len(live.files[f'cells/{DILLON}/tile.img'])}}
     assert not (out2 / f'cells/{DILLON}/t0-3m.json.gz').exists()
     assert (out2 / f'cells/{DILLON}/t1-4.json.gz').exists()
     manifest = json.loads((out2 / 'manifest.json').read_text())
@@ -1152,7 +1156,7 @@ def test_entries_for_paths_no_longer_kept_are_ignored(live, tmp_path):
     _c, out2 = run(tmp_path, live, 'site2')
     kept = json.loads((state_of(out2) / 'kept.json').read_text())
     assert kept == {}
-    assert not any(p.startswith(f'cells/{DILLON}/t') for p in deployed(out2))
+    assert not any(p.startswith((f'cells/{DILLON}/t0', f'cells/{DILLON}/t1')) for p in deployed(out2))
 
 
 # Requirement: A deploy reads back only what it needs (a kept path the hashes file doesn't list)
@@ -1183,13 +1187,14 @@ def test_headers_go_beside_the_deployment_not_in_its_folder(live, tmp_path):
 # Requirement: The site holds at most 19,000 files ("Counting the hashes file")
 def test_the_file_count_counts_the_hashes_file_but_not_headers(live, tmp_path, monkeypatch):
     artifact(tmp_path, 0, [DILLON])
-    # manifest, hashes, 404, LICENSE, 3 layers, the tile's overview, 12 tile indexes = 20; _headers isn't named
-    monkeypatch.setattr(site, 'MAX_SITE_FILES', 20)
+    # manifest, hashes, 404, LICENSE, 3 layers, the compiled tile, the tile's overview, 12 tile indexes = 21;
+    # _headers isn't named
+    monkeypatch.setattr(site, 'MAX_SITE_FILES', 21)
     _c, out = run(tmp_path, live)
     files = site.site_files(tile_docs(out))
     assert 'hashes.json' in files and '_headers' not in files
-    monkeypatch.setattr(site, 'MAX_SITE_FILES', 19)
-    with pytest.raises(RuntimeError, match='20 files'):
+    monkeypatch.setattr(site, 'MAX_SITE_FILES', 20)
+    with pytest.raises(RuntimeError, match='21 files'):
         run(tmp_path, live, 'site2')
 
 
