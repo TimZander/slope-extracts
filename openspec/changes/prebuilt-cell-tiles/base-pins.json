@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "pins": {
+    "slope-extract": {
+      "A cell with polygons has a compiled tile": null,
+      "A tile draws each tier at its own level": null,
+      "A tile's polygons carry their class's type code": null,
+      "A tile is compiled with fixed options": null,
+      "A tile that doesn't compile fails its cell": null,
+      "mkgmap is vendored and checked before every compile": null,
+      "A tile passes the deploy job's checks only as an IMG of its entry's size": null,
+      "A cell's entry gives its tile": null,
+      "Cells built before tiles are built again": null,
+      "A cell is three gzip JSON layer files": "91b53e29bef8632ef1f857ade4c5642840863c46a804adb03039b895d4a521c3",
+      "The deploy job accepts only well-formed cells": "34bc515d14eef6be33d3c9c08f2992547e5e24952e4e2b2fda4c08356bb515ac",
+      "The deploy job accepts only well-formed split cells": "cafc6a2a6afa82bc5a1c3294014dcd1b78ff106eb22e1eb8417d9b9b18b2e6e0",
+      "The site holds at most 19,000 files": "7fc710e132de141de30370f6f6300740b935b80b2bdfb7e71cd2ce3602ab9208",
+      "Files keep their content types": "a96bff7adf10df529d558e08ffea3e1a9d3a835f6808f169cd22e2ef4e95f818",
+      "A built cell's entry gives its build and its layers": "629472313720d6e37924f8bef9cf8311bdd6c1196b408905d424847d21a9eaae"
+    }
+  }
+}
