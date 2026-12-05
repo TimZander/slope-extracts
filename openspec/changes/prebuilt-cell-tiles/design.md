@@ -78,24 +78,30 @@ Proposed by Claude, put to the owner because the reader depends on them, and con
     tile version, so the cell is not planned again; the reader compiles such a cell itself, as today.
     Rejected: failing the cell (it would keep its old entry, without `tile`, and be planned again every
     run, forever); a tile per quarter (four files and four joins for a case not yet seen).
-12. **`--product-version` is the ISO week of the cell's `built` date**, `YY × 100 + week`, as the reader
+12. **`--product-version` is the ISO week of the cell's `built` date**, the ISO week-year's last two digits × 100 + ISO week, as the reader
     numbers its own maps. Rejected: mkgmap's default, a fixed value.
+
+13. **A compile mkgmap rejects is left out with a warning too** (owner, round 2 of the spec review):
+    mkgmap exiting with an error or writing no tile publishes the cell with `tile` `bytes` 0, like an
+    oversize tile, so a cell mkgmap can't compile isn't rebuilt every run. A compile over 10 minutes
+    still fails the cell: a hang may be transient. Rejected: failing the cell (the same endless loop).
 
 ### Claude's
 
-13. **Java is the runner's**, `$JAVA_HOME_17_X64/bin/java`, unpinned: it runs vendored, hash-checked
+14. **Java is the runner's**, `$JAVA_HOME_17_X64/bin/java`, unpinned: it runs vendored, hash-checked
     jars on files the job wrote itself, and a runner-image change would show as a failed compile.
-14. **The tile check is the cell-file check for `tile.img`**: wherever the deploy job checks a cell's
+15. **The tile check is the cell-file check for `tile.img`**: wherever the deploy job checks a cell's
     files (artifact, read-back, re-upload of a kept file Cloudflare lacks), a tile is checked by
     structure and size, so those requirements don't change.
-15. **A failed compile fails the cell**, which keeps its previous files, as any failed cell does: mkgmap
-    exiting with an error, writing no tile, or running over 10 minutes (it is then ended, so a hung JVM
-    can't hold the job to its 300-minute limit and every later run behind it). The spike's longest
-    compile was 8.7 s.
-16. **Polygon order in a tile:** `t0-3m` first, each file's order, a split cell's quarters by qrow then
-    qcol, so two builds of a cell write the same Polish source.
-17. **The deploy job doesn't check that a tile exists exactly when the layers count polygons**: an
-    oversize tile is legitimately absent, and the build job's own rule is tested. It checks only the
+16. **A compile is ended after 10 minutes and fails the cell**, which keeps its previous files, so a
+    hung JVM can't hold the job to its 300-minute limit and every later run behind it. The spike's
+    longest compile was 8.7 s. The JVM runs with `-Xmx6g`: well above the spike's 1 GB, and leaving the
+    16 GB runner room for the build's own Python process. The largest split cell (17.9 MB of gzip input)
+    is compiled once during apply to confirm it fits.
+17. **Polygon order in a tile:** all of `t0-3m`, then all of `t1-4`; within a layer a split cell's
+    quarters by qrow then qcol, each file's polygons in their order, so two builds of a cell write the same Polish source.
+18. **The deploy job doesn't check that a tile exists exactly when the layers count polygons**: a
+    rejected or oversize tile is legitimately absent, and the build job's own rule is tested. It checks only the
     entry's `tile` against the folder.
 
 ## Risks

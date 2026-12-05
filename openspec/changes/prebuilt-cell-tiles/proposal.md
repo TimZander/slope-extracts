@@ -22,7 +22,7 @@ uses: 2.4–8.9 MB per tile, 2.5–8.7 s and about 1 GB of memory per cell on a 
   compile. Java is the runner's own.
 - A cell's entry gains `tile`: `bytes` (0 for no tile) and `version`. The plan builds again every cell
   with polygons whose entry has no tile of the current tile version, so the cells already published
-  get their tiles over the following runs, 48 at a time. A tile over 20 MiB is left out with a warning.
+  get their tiles over the following runs, 48 at a time. A tile mkgmap rejects, or one over 20 MiB, is left out with a warning.
 - The deploy job accepts `tile.img` only where the entry gives it bytes, and checks it as a Garmin IMG
   of exactly that size, at most 20 MiB. A tile is exempt from "the same cell builds to the same
   bytes": mkgmap writes the time into it.
@@ -43,7 +43,7 @@ uses: 2.4–8.9 MB per tile, 2.5–8.7 s and about 1 GB of memory per cell on a 
 - `.github/workflows/build.yml`: the build job runs Java, which it didn't before. The workflow is
   high-risk: `/security-review` and an attack test on the deploy checks.
 - Runs: about 2,360 published cells are built again for their tiles, 48 per run (about 49 runs),
-  before new cells are reached. Each build takes about 10 s more.
+  interleaved with the new cells in the plan's area order. Each build takes about 10 s more.
 - The manifest's reader: entries gain `tile`, which a reader that doesn't know it ignores on a cell's
   entry. Using the tiles is the reader's own change, in its own repository.
 - The site grows by one file per cell with polygons: about 11,400 files of the 19,000 allowed.

@@ -3,9 +3,10 @@
 ### Requirement: A cell with polygons has a compiled tile
 
 The build job SHALL write, for each cell whose `t0-3m` or `t1-4` holds a polygon, `cells/<cell>/tile.img`:
-a Garmin IMG map tile compiled by mkgmap from those two layers' polygons, a split cell's quarters merged,
-`t0-3m` first, each layer's polygons in their file's order, a split cell's quarters by qrow then qcol. `t0-2m` SHALL never be in a tile. A cell whose `t0-3m` and `t1-4` hold no
-polygon SHALL have no tile and no file.
+its compiled tile (not the 2° index tile): a Garmin IMG compiled by mkgmap from `t0-3m`'s polygons, then
+`t1-4`'s, each layer a split cell's quarters by qrow then qcol, each file's polygons in its order.
+`t0-2m` SHALL never be in a compiled tile. A cell whose `t0-3m` and `t1-4` hold no polygon SHALL have no
+compiled tile and no file.
 
 #### Scenario: A whole cell's tile
 
@@ -20,7 +21,7 @@ polygon SHALL have no tile and no file.
 
 #### Scenario: A flat cell has no tile
 
-- **WHEN** a cell on the plains has no slope over 30°
+- **WHEN** a cell on the plains has no slope over 27°, so its `t0-3m` and `t1-4` hold no polygon
 - **THEN** its folder holds no `tile.img`, and its entry gives `tile` `bytes` 0
 
 ### Requirement: A tile draws each tier at its own level
@@ -62,7 +63,7 @@ doesn't give SHALL fail the cell.
 mkgmap SHALL compile a tile with no TYP and no `--gmapsupp`, with `--mapname` the cell's map number,
 `--description` `Slope <cell>`, `--family-id=65300`, `--product-id=1`, `--series-name=slope-shading`,
 `--family-name=Custom Maps`, `--draw-priority=31`, `--add-pois-to-areas`, `--index`,
-`--remove-short-arcs`, `--code-page=1252` and `--product-version` the ISO week of its `built` date, YY × 100 + week. A map number SHALL be `7`, the row + 360 in 3 digits, the
+`--remove-short-arcs`, `--code-page=1252` and `--product-version` its `built` date's ISO week-year's last two digits × 100 + ISO week. A map number SHALL be `7`, the row + 360 in 3 digits, the
 column + 720 in 4.
 
 #### Scenario: A cell's map number
@@ -80,42 +81,48 @@ column + 720 in 4.
 - **WHEN** a cell is built on 2026-12-05, in ISO week 49 of 2026
 - **THEN** mkgmap is given `--product-version=2649`
 
-### Requirement: A tile that doesn't compile fails its cell
+#### Scenario: The Map Version at New Year
 
-A cell SHALL fail, keeping its previous files, when mkgmap exits with an error, writes no tile, or runs
-longer than 10 minutes, which ends it.
+- **WHEN** a cell is built on 2027-01-01, in ISO week 53 of ISO week-year 2026
+- **THEN** mkgmap is given `--product-version=2653`
 
-#### Scenario: mkgmap fails
+### Requirement: A compile that hangs fails its cell
 
-- **WHEN** mkgmap exits with status 1 on a cell's Polish source
-- **THEN** the cell fails, its job ends red, and the live site keeps the cell's previous files
-
-#### Scenario: No tile written
-
-- **WHEN** mkgmap exits with status 0 but writes no tile
-- **THEN** the cell fails and keeps its previous files
+A cell SHALL fail, keeping its previous files, when its mkgmap run lasts longer than 10 minutes, which
+ends it.
 
 #### Scenario: A compile that hangs
 
 - **WHEN** mkgmap is still running 10 minutes after it started
 - **THEN** it is ended, the cell fails, and the job goes on to its next cell
 
-### Requirement: A tile too large to publish is left out
+### Requirement: A compiled tile that fails or is too large is left out
 
-When a cell's compiled tile is over 20 MiB, the build job SHALL publish the cell without it, its entry
-giving `tile` `bytes` 0 and the current tile version, and log a GitHub `::warning::` annotation naming
-the cell.
+When mkgmap exits with an error, writes no tile, or writes one over 20 MiB, the build job SHALL publish
+the cell without a compiled tile, its entry giving `tile` `bytes` 0 and the current compiled-tile
+version, and log a GitHub `::warning::` annotation naming the cell.
+
+#### Scenario: mkgmap fails
+
+- **WHEN** mkgmap exits with status 1 on a cell's Polish source
+- **THEN** the cell is published with its layer files, no `tile.img` and `tile` `bytes` 0, and the job
+  logs a warning naming the cell
+
+#### Scenario: No tile written
+
+- **WHEN** mkgmap exits with status 0 but writes no tile
+- **THEN** the cell is published without a compiled tile, as above
 
 #### Scenario: A tile too large
 
 - **WHEN** a cell's compiled tile is 21 MiB
 - **THEN** its folder holds its layer files and no `tile.img`, its entry gives `tile` `bytes` 0, and the
-  job logs a warning naming the cell; the next run doesn't build it again for its tile
+  job logs a warning naming the cell; the next run doesn't build it again for its compiled tile
 
 ### Requirement: mkgmap is vendored and checked before every compile
 
 The repository SHALL hold mkgmap r4923 and its library jars in `tools/mkgmap/`, with their licence texts
-and a NOTICE naming their source revisions, and pin each jar's SHA-256. The build job SHALL check every
+and a NOTICE naming each jar's source, and pin each jar's SHA-256. The build job SHALL check every
 jar against its pin before each compile and fail the cell, compiling nothing, on any difference.
 
 #### Scenario: A changed jar
@@ -126,14 +133,14 @@ jar against its pin before each compile and fail the cell, compiling nothing, on
 #### Scenario: Where the source is
 
 - **WHEN** someone reads `tools/mkgmap/NOTICE`
-- **THEN** it names mkgmap svn revision 4923 and OSM-binary tag v1.3.3, and each jar's licence file
-  is beside it
+- **THEN** it names mkgmap svn revision 4923, OSM-binary tag v1.3.3, protobuf-java 2.5.0 and
+  mkgmap's fastutil 6.5.15 build, and each jar's licence file is beside it
 
 ### Requirement: A tile passes the deploy job's checks only as an IMG of its entry's size
 
-Wherever the deploy job checks a cell's files, a `tile.img` SHALL pass the cell-file checks only when it
-is a regular file of exactly the bytes the cell's entry gives `tile`, at most 20 MiB, with `DSKIMG` at
-offset 0x10. A cell's tile SHALL be its folder's `tile.img`, there exactly when its entry gives `tile` bytes above 0.
+Wherever the deploy job checks a cell's files, a `tile.img` SHALL be checked by this instead of the
+slope-cell form, and pass only when it is a regular file of exactly the bytes the cell's entry gives `tile`, at most 20 MiB, with `DSKIMG` at
+offset 0x10. A cell's compiled tile SHALL be its folder's `tile.img`, there exactly when its entry gives `tile` bytes above 0.
 
 #### Scenario: Not an IMG
 
@@ -151,15 +158,15 @@ offset 0x10. A cell's tile SHALL be its folder's `tile.img`, there exactly when 
   its entry's size, with `DSKIMG` at offset 0x10, that hash to its `hashes.json` entry
 - **THEN** the deploy job uploads it and creates the deployment
 
-### Requirement: A cell's entry gives its tile
+### Requirement: A cell's entry gives its compiled tile
 
-An entry's `tile` SHALL hold exactly `bytes`, the tile's size or 0 for no tile, and `version`, a positive
-integer: the tile version it was built with. A tile index entry may lack `tile` (a cell built before
+An entry's `tile` SHALL hold exactly `bytes`, its compiled tile's size or 0 for none, and `version`, a
+positive integer: the compiled-tile version it was built with (not the index tile's format version). A tile index entry may lack `tile` (a cell built before
 tiles); a build job's entry SHALL have it.
 
 #### Scenario: A cell's tile entry
 
-- **WHEN** cell `158_-425` is built with a tile of 3,000,000 bytes and the tile version is 1
+- **WHEN** cell `158_-425` is built with a compiled tile of 3,000,000 bytes and the compiled-tile version is 1
 - **THEN** its entry's `tile` is `{"bytes": 3000000, "version": 1}`
 
 #### Scenario: A tile entry with a stray key
@@ -167,11 +174,12 @@ tiles); a build job's entry SHALL have it.
 - **WHEN** a build job's entry gives `tile` `{"bytes": 0, "version": 1, "url": "x"}`
 - **THEN** the deploy job fails and nothing is deployed
 
-### Requirement: A cell lacks its tile until built with the current tile version
+### Requirement: A cell lacks its compiled tile until built with the current compiled-tile version
 
-The plan job SHALL read a cell as without its tile when its entry has no `tile` and its `t0-3m` or `t1-4` (a split cell's in any
-quarter) counts a polygon, or has a `tile` of a `version` other than the current tile version. A cell
-whose `t0-3m` and `t1-4` count no polygon SHALL need no tile, whatever its `tile`.
+The plan job SHALL read a cell as without its compiled tile when its entry has no `tile` and its `t0-3m`
+or `t1-4` (a split cell's in any quarter) counts a polygon, or has a `tile` of a `version` other than the
+current compiled-tile version. A cell whose `t0-3m` and `t1-4` count no polygon SHALL need none, whatever
+its `tile`.
 
 #### Scenario: A cell from before this change
 
@@ -180,17 +188,17 @@ whose `t0-3m` and `t1-4` count no polygon SHALL need no tile, whatever its `tile
 
 #### Scenario: A flat cell from before this change
 
-- **WHEN** a tile index lists a cell built today with the current recipe, `t0-3m` and `t1-4` empty, `t0-2m` left out, and no `tile`
+- **WHEN** a tile index lists a split cell built today with the current recipe, every quarter's `t0-3m` and `t1-4` empty, and no `tile`
 - **THEN** the run doesn't build it
 
-#### Scenario: A tile of an older tile version
+#### Scenario: A compiled tile of an older version
 
-- **WHEN** a tile index lists a cell whose `tile` is `{"bytes": 3000000, "version": 1}`, and the current tile version is 2
+- **WHEN** a tile index lists a cell whose `tile` is `{"bytes": 3000000, "version": 1}`, and the current compiled-tile version is 2
 - **THEN** the run builds it again
 
-#### Scenario: A flat cell with the current tile version
+#### Scenario: A flat cell with the current compiled-tile version
 
-- **WHEN** a tile index lists a cell built today with the current recipe and `tile` `{"bytes": 0, "version": 1}`, and the current tile version is 1
+- **WHEN** a tile index lists a cell built today with the current recipe and `tile` `{"bytes": 0, "version": 1}`, and the current compiled-tile version is 1
 - **THEN** the run doesn't build it
 
 ## MODIFIED Requirements
@@ -218,9 +226,9 @@ points, closed implicitly. A split cell's files SHALL be its quarters'.
 
 The deploy job SHALL fail, publishing nothing, when:
 - an artifact holds anything but `jobs.txt`, an optional `failed.json` and one folder per listed cell
-- a whole cell's folder holds anything but `entry.json`, its tile and the layers its entry gives a size above 0
-- any of these files is not regular, or is over 20 MiB
-- a file is not exactly the slope-cell form of its path (classes per tier, points within its cell or
+- a whole cell's folder holds anything but `entry.json`, `tile.img` and the layers its entry gives a size above 0
+- any of these files is not regular, or over 20 MiB
+- a layer file isn't exactly the slope-cell form of its path (classes per tier, points within its cell or
   quarter), or `entry.json` holds keys or values an entry may not hold
 
 #### Scenario: A hostile artifact
@@ -261,7 +269,7 @@ The deploy job SHALL fail, publishing nothing, when:
 ### Requirement: The deploy job accepts only well-formed split cells
 
 A split cell's `entry.json` SHALL have `quarters` and no `layers`, a whole cell's `layers` and no
-`quarters`. A split cell's folder SHALL hold exactly `entry.json`, its tile and its four quarter folders, real
+`quarters`. A split cell's folder SHALL hold exactly `entry.json`, `tile.img` and its four quarter folders, real
 folders, not links, each holding exactly the layers its quarter gives a size above 0. Each quarter file SHALL pass a whole
 cell's checks against its quarter's id and bounds, to the same tolerance, and be the size its entry
 gives. The deploy job SHALL fail, publishing nothing, otherwise.
@@ -308,7 +316,7 @@ The deploy job SHALL fail before the deployment is created when its manifest wou
 
 #### Scenario: Counting a split cell's files
 
-- **WHEN** a tile has one whole cell and one split cell with one quarter's `t0-2m` left out, each with a tile
+- **WHEN** a tile has one whole cell and one split cell with one quarter's `t0-2m` left out, each with a compiled tile
 - **THEN** the site's file count includes 4 files for the whole cell and 12 for the split one
 
 #### Scenario: Counting the hashes file
@@ -368,7 +376,7 @@ tiles may lack. A split cell's entry SHALL hold the same with `quarters` in plac
 
 The plan job SHALL read the live manifest and tile indexes and choose, the areas in list order and each
 area's coverage in order, each covered cell once that its tile's `cells` and `quartered` don't list, lists with another recipe
-number, lists as built more than 300 days ago, or lists whole with `t0-2m` left out (not empty), or lists without its tile, at most
+number, lists as built more than 300 days ago, or lists whole with `t0-2m` left out (not empty), or lists without its compiled tile, at most
 48, in jobs of 3 cells. With none to
 build, no build job SHALL run, nor a deploy job unless the live manifest is version 1.
 
@@ -385,7 +393,7 @@ build, no build job SHALL run, nor a deploy job unless the live manifest is vers
 #### Scenario: Nothing left
 
 - **WHEN** the live manifest is version 2 and every cell of every area is built with the current recipe
-  and has its tile of the current tile version, or none needed
+  and has its compiled tile of the current compiled-tile version, or needs none
 - **THEN** the run ends after the plan job
 
 #### Scenario: A whole cell built without its 2 m layer
