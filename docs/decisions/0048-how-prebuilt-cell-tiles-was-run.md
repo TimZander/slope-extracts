@@ -33,6 +33,16 @@ Chosen option: "an ADR", as learning mode asks.
 - **Bench of the largest split cell** (`181_-467`, 17.9 MB of gzip `t0-3m` + `t1-4`), compiled locally
   with the vendored jars on Java 21: a 16.3 MB tile in 64.5 s, peak 1.67 GB. It fits the 20 MiB limit,
   `-Xmx6g` and the 10-minute cap; a runner may be slower.
+- **A sample of 20 live cells** (14 whole, 6 split; Colorado, Wyoming, Utah, Idaho and British Columbia;
+  the largest six cells included) compiled with the vendored jars: none left out, every tile passing the
+  deploy job's check. Tiles are about 0.91× their `t0-3m` + `t1-4` input; the largest is 16.3 MB, so no
+  live cell (largest input 17.9 MB) comes near 20 MiB. About 3.3 s per MB of input here: about 9 s a
+  cell on average, about 6 h of compile across the 2,358-cell backfill, about 6.1 GB of tiles.
+- **A join as the reader will do it**, by hand (the reader's change doesn't exist yet): mkgmap with the
+  reader's slope TYP (family 12345), a small user map and the 20 tiles staged as `<map number>.img`,
+  with `--gmapsupp`, gave one map of 21 map records (the user's and every tile under its own map
+  number), all filed under the join's family 12345 with its one TYP. The tiles' own family, 65300, is
+  not what the joined map records. Not checked: how the watch draws it (the reader's watch test).
 
 ### Consequences
 
