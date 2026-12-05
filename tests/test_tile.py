@@ -175,8 +175,12 @@ def test_a_changed_jar_compiles_nothing(tmp_path, changed_jars):
 
 # --- Requirements: A compiled tile that fails or is too large is left out; A compile that hangs ----
 
-def fake_run(write=None, returncode=0, raise_=None):
-    """A stand-in for subprocess.run of mkgmap: writes `write` bytes as the tile."""
+BANNER = b'Mkgmap version 4923\nTime started: ...\n'
+
+
+def fake_run(write=None, returncode=0, raise_=None, stderr=BANNER + b'SEVERE: something'):
+    """A stand-in for subprocess.run of mkgmap: writes `write` bytes as the tile; mkgmap's own output on
+    stderr starts with its version line."""
     seen = {}
 
     def run(cmd, **kw):
@@ -187,7 +191,7 @@ def fake_run(write=None, returncode=0, raise_=None):
         name = next(a.split('=', 1)[1] for a in cmd if a.startswith('--mapname='))
         if write is not None:
             pathlib.Path(out, f'{name}.img').write_bytes(write)
-        return subprocess.CompletedProcess(cmd, returncode, b'', b'SEVERE: something')
+        return subprocess.CompletedProcess(cmd, returncode, b'', stderr)
     run.seen = seen
     return run
 
@@ -205,6 +209,25 @@ def test_the_compile_runs_bounded_with_its_heap(tmp_path):
     assert cmd[:4] == ['java', '-Xmx6g', '-jar', str(tile.MKGMAP_DIR / 'mkgmap.jar')]
     assert run.seen['timeout'] == 600
     assert (tmp_path / 'tile.img').read_bytes() == b'x' * 600
+
+
+# Requirement: A compile the runner fails fails its cell ("The JVM doesn't start mkgmap", "Killed for memory")
+def test_the_jvm_doesnt_start_mkgmap(tmp_path):
+    err = b'Error occurred during initialization of VM\nCould not reserve enough space for object heap\n'
+    with pytest.raises(RuntimeError, match='before mkgmap started'):
+        compile_with(tmp_path, fake_run(returncode=1, stderr=err), [])
+
+
+def test_killed_for_memory(tmp_path):
+    with pytest.raises(RuntimeError, match='signal 9'):
+        compile_with(tmp_path, fake_run(returncode=-9), [])
+
+
+def test_no_java_at_the_given_path(tmp_path):
+    with pytest.raises(RuntimeError, match='Java'):
+        c = '158_-425'
+        tile.compile_tile(c, '2026-12-05', [doc(c, 't0-3m', {0: {30: [[ring(c)]]}})], tmp_path / 'tile.img',
+                          java=str(tmp_path / 'no-java'), log=lambda *_: None)
 
 
 def test_mkgmap_fails(tmp_path):
@@ -324,6 +347,15 @@ def test_a_rejected_tile_publishes_the_cell_without_it(mini_cell, cone_dem, tmp_
     cdir = tmp_path / 'out' / mini_cell
     assert entry['tile'] == {'bytes': 0, 'version': tile.TILE_VERSION}
     assert 'tile.img' not in [p.name for p in cdir.iterdir()] and (cdir / 't0-3m.json.gz').exists()
+
+
+# Requirement: A tile's polygons carry their class's type code ("A class the table doesn't give"), through the build
+def test_a_class_the_table_doesnt_give_fails_the_cell_and_leaves_no_folder(mini_cell, cone_dem, tmp_path, monkeypatch):
+    monkeypatch.setattr(tile, 'TYPE_CODES', {k: v for k, v in tile.TYPE_CODES.items() if k != ('4', '30')})
+    monkeypatch.setattr(tile, 'compile_tile', fake_compile(monkeypatch))
+    with pytest.raises(ValueError, match='tier 4 class 30'):
+        build_cell.build(mini_cell, str(tmp_path / 'out'), [cone_dem], log=lambda *_: None)
+    assert not (tmp_path / 'out' / mini_cell).exists()
 
 
 def test_a_hung_compile_fails_the_cell_and_leaves_no_folder(mini_cell, cone_dem, tmp_path, monkeypatch):

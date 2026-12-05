@@ -49,6 +49,9 @@ TYPE_CODES = {
 # Bits per level: level n is tier n's; level 5 is empty, as mkgmap wants its top level.
 LEVEL_BITS = (24, 23, 22, 21, 20, 19)
 TILE_LAYERS = ('t0-3m', 't1-4')
+# The line mkgmap prints first on stderr: a failure after it is mkgmap's own (the tile is left out); one
+# before it is the runner's (the JVM never started mkgmap) and fails the cell.
+BANNER = b'Mkgmap version'
 
 
 def map_number(cell):
@@ -132,8 +135,9 @@ def compile_tile(cell, built, docs, dest, log=print, java=None, mkgmap_dir=MKGMA
     """Writes the cell's tile to `dest` and returns its size, or returns 0 with a warning when mkgmap
     rejects the cell or the tile is over MAX_TILE_BYTES (the cell is then published without one).
 
-    Raises RuntimeError, failing the cell, when a jar isn't its pin, Java can't run, or mkgmap runs over
-    COMPILE_SECONDS: none of those is the cell's own doing, so its tile must be tried again."""
+    Raises RuntimeError, failing the cell, when a jar isn't its pin, Java can't run, the JVM exits before
+    mkgmap starts (no BANNER), the run is ended by a signal, or it runs over COMPILE_SECONDS: none of
+    those is the cell's own doing, so its tile must be tried again."""
     check_jars(mkgmap_dir)
     java = java or os.environ.get('SLOPE_JAVA') or 'java'
     with tempfile.TemporaryDirectory(prefix=f'tile-{cell}-') as work:
@@ -150,9 +154,15 @@ def compile_tile(cell, built, docs, dest, log=print, java=None, mkgmap_dir=MKGMA
             raise RuntimeError(f'cell {cell}: mkgmap ran over {COMPILE_SECONDS // 60} minutes and was ended')
         except OSError as e:
             raise RuntimeError(f'cell {cell}: Java could not run mkgmap ({java}): {e}')
+        err = done.stderr or b''
+        if done.returncode < 0:
+            raise RuntimeError(f'cell {cell}: mkgmap was ended by signal {-done.returncode}')
+        if done.returncode > 0 and BANNER not in err:
+            raise RuntimeError(f'cell {cell}: Java exited with {done.returncode} before mkgmap started: '
+                               + err[-400:].decode('utf-8', 'replace').replace('\n', ' ').strip())
         img = out_dir / f'{map_number(cell)}.img'
         if done.returncode != 0 or not img.is_file():
-            tail = (done.stderr or b'')[-400:].decode('utf-8', 'replace').replace('\n', ' ').strip()
+            tail = err[-400:].decode('utf-8', 'replace').replace('\n', ' ').strip()
             why = f'mkgmap exited with {done.returncode}' if done.returncode else 'mkgmap wrote no tile'
             log(f'::warning::cell {cell}: published without its compiled tile: {why}: {tail}')
             return 0

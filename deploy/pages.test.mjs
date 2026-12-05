@@ -239,6 +239,33 @@ test('a kept file Cloudflare lacks is read back, checked and uploaded, leaving n
   }
 })
 
+// Requirement: A tile passes the deploy job's checks only as an IMG of its entry's size ("A kept tile read
+// back", and an HTML page of a tile's size refused)
+test('a kept tile Cloudflare lacks is read back, checked as an IMG and uploaded', async () => {
+  const keptPath = '/cells/158_-425/tile.img'
+  const img = Buffer.concat([Buffer.alloc(16), Buffer.from('DSKIMG\0'), Buffer.alloc(489)])
+  const html = Buffer.concat([Buffer.from('<html><script>x</script></html>'), Buffer.alloc(img.length - 31)])
+  for (const [bytes, ok] of [[img, true], [html, false]]) {
+    const h = pagesHash(bytes, 'tile.img')
+    const f = fixture({ kept: { [keptPath]: { hash: h, bytes: bytes.length } } })
+    runHash({ site: f.site, state: f.state })
+    const cf = await fakeCloudflare({ missing: [h], live: { [keptPath]: bytes } })
+    try {
+      const up = runUpload({ site: f.site, state: f.state, jwtFile: jwtFile(f.root), api: cf.api, siteUrl: cf.site, log: () => {} })
+      const sent = () => cf.calls.filter(c => c.url === '/client/v4/pages/assets/upload').flatMap(c => JSON.parse(c.body))
+      if (ok) {
+        await up
+        assert.deepEqual(sent().map(s => [s.key, s.metadata.contentType]), [[h, 'application/octet-stream']])
+      } else {
+        await assert.rejects(up, /cell-file checks/)
+        assert.equal(sent().length, 0)
+      }
+    } finally {
+      cf.server.close()
+    }
+  }
+})
+
 // Requirement: A deploy uploads only the files Cloudflare lacks ("A kept file changed on the live site")
 test('a kept file that changed on the live site fails the upload', async () => {
   const keptPath = '/cells/158_-425/t0-3m.json.gz'

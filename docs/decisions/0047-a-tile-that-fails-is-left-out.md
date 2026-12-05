@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-05
-decision-makers: the owner (oversize: first spec review; rejected compile: second); Claude (hang, Java, heap)
+decision-makers: the owner (oversize: first spec review; rejected compile: second; runner failures: conformance review); Claude (hang, Java, heap)
 ---
 # A tile mkgmap rejects or that is over 20 MiB is left out with a warning; a hang, a jar or Java fails the cell
 
@@ -28,6 +28,12 @@ Claude's, where the cause is not the cell's: **the cell fails**, keeping its pre
 runs over 10 minutes (it is then ended, so a hung JVM can't hold the job to its 300-minute limit), when a
 jar isn't its pin, or when Java can't run (a step checks Java before any cell). The JVM runs with
 `-Xmx6g`.
+
+Refined by the owner after the conformance review (2026-12-05): "mkgmap rejects" means mkgmap's own
+failure, told apart by its `Mkgmap version` line on stderr. A JVM that exits before that line (it can't
+reserve its heap, can't load the jars) or a run ended by a signal (killed for memory) is the runner's
+failure and fails the cell, so it is retried. Rejected: leaving every non-zero exit out, which would
+silently mark up to 48 cells a run as built without tiles until the tile version is bumped.
 
 ### Consequences
 
