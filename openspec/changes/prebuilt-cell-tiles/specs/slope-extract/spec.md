@@ -2,7 +2,8 @@
 
 ### Requirement: A cell with polygons has a compiled tile
 
-The build job SHALL write, for each cell whose `t0-3m` or `t1-4` holds a polygon, `cells/<cell>/tile.img`:
+The build job SHALL write, for each cell whose `t0-3m` or `t1-4` holds a polygon, unless left out or
+failed as below, `cells/<cell>/tile.img`:
 its compiled tile (not the 2° index tile): a Garmin IMG compiled by mkgmap from `t0-3m`'s polygons, then
 `t1-4`'s, each layer a split cell's quarters by qrow then qcol, each file's polygons in its order.
 `t0-2m` SHALL never be in a compiled tile. A cell whose `t0-3m` and `t1-4` hold no polygon SHALL have no
@@ -26,7 +27,7 @@ compiled tile and no file.
 
 ### Requirement: A tile draws each tier at its own level
 
-The tile's Polish source SHALL have `Transparent=Y`, `Routing=N`, six levels of 24, 23, 22, 21, 20 and 19
+The tile's Polish source SHALL have `ID` the cell's map number, `Name` `Slope <cell>`, `Transparent=Y`, `Routing=N`, six levels of 24, 23, 22, 21, 20 and 19
 bits, and per polygon one `[POLYGON]` with no label, `EndLevel` its tier, and one `Data<tier>` line per
 ring, outer first, in degrees to 6 decimals.
 
@@ -269,8 +270,8 @@ The deploy job SHALL fail, publishing nothing, when:
 ### Requirement: The deploy job accepts only well-formed split cells
 
 A split cell's `entry.json` SHALL have `quarters` and no `layers`, a whole cell's `layers` and no
-`quarters`. A split cell's folder SHALL hold exactly `entry.json`, `tile.img` and its four quarter folders, real
-folders, not links, each holding exactly the layers its quarter gives a size above 0. Each quarter file SHALL pass a whole
+`quarters`. A split cell's folder SHALL hold exactly `entry.json`, any `tile.img` and its four quarter
+folders, none a link, each holding exactly the layers its quarter gives a size above 0. Each quarter file SHALL pass a whole
 cell's checks against its quarter's id and bounds, to the same tolerance, and be the size its entry
 gives. The deploy job SHALL fail, publishing nothing, otherwise.
 
