@@ -4,7 +4,7 @@
 
 The build job SHALL write, for each cell whose `t0-3m` or `t1-4` holds a polygon, `cells/<cell>/tile.img`:
 a Garmin IMG map tile compiled by mkgmap from those two layers' polygons, a split cell's quarters merged,
-in the layers' order. `t0-2m` SHALL never be in a tile. A cell whose `t0-3m` and `t1-4` hold no
+`t0-3m` first, each layer's polygons in their file's order, a split cell's quarters by qrow then qcol. `t0-2m` SHALL never be in a tile. A cell whose `t0-3m` and `t1-4` hold no
 polygon SHALL have no tile and no file.
 
 #### Scenario: A whole cell's tile
@@ -62,8 +62,8 @@ doesn't give SHALL fail the cell.
 mkgmap SHALL compile a tile with no TYP and no `--gmapsupp`, with `--mapname` the cell's map number,
 `--description` `Slope <cell>`, `--family-id=65300`, `--product-id=1`, `--series-name=slope-shading`,
 `--family-name=Custom Maps`, `--draw-priority=31`, `--add-pois-to-areas`, `--index`,
-`--remove-short-arcs` and `--code-page=1252`. A cell's map number SHALL be `7`, then its row + 360 in
-three digits, then its column + 720 in four.
+`--remove-short-arcs`, `--code-page=1252` and `--product-version` the ISO week of its `built` date, YY × 100 + week. A map number SHALL be `7`, the row + 360 in 3 digits, the
+column + 720 in 4.
 
 #### Scenario: A cell's map number
 
@@ -75,15 +75,42 @@ three digits, then its column + 720 in four.
 - **WHEN** cell `-360_-720` is compiled
 - **THEN** its map number is `70000000`
 
+#### Scenario: The Map Version
+
+- **WHEN** a cell is built on 2026-12-05, in ISO week 49 of 2026
+- **THEN** mkgmap is given `--product-version=2649`
+
 ### Requirement: A tile that doesn't compile fails its cell
 
-A cell SHALL fail, keeping its previous files, when mkgmap exits with an error, writes no tile, or writes
-one over 20 MiB.
+A cell SHALL fail, keeping its previous files, when mkgmap exits with an error, writes no tile, or runs
+longer than 10 minutes, which ends it.
+
+#### Scenario: mkgmap fails
+
+- **WHEN** mkgmap exits with status 1 on a cell's Polish source
+- **THEN** the cell fails, its job ends red, and the live site keeps the cell's previous files
+
+#### Scenario: No tile written
+
+- **WHEN** mkgmap exits with status 0 but writes no tile
+- **THEN** the cell fails and keeps its previous files
+
+#### Scenario: A compile that hangs
+
+- **WHEN** mkgmap is still running 10 minutes after it started
+- **THEN** it is ended, the cell fails, and the job goes on to its next cell
+
+### Requirement: A tile too large to publish is left out
+
+When a cell's compiled tile is over 20 MiB, the build job SHALL publish the cell without it, its entry
+giving `tile` `bytes` 0 and the current tile version, and log a GitHub `::warning::` annotation naming
+the cell.
 
 #### Scenario: A tile too large
 
-- **WHEN** a cell's compiled tile would be 21 MiB
-- **THEN** the cell fails, its job ends red, and the live site keeps the cell's previous files
+- **WHEN** a cell's compiled tile is 21 MiB
+- **THEN** its folder holds its layer files and no `tile.img`, its entry gives `tile` `bytes` 0, and the
+  job logs a warning naming the cell; the next run doesn't build it again for its tile
 
 ### Requirement: mkgmap is vendored and checked before every compile
 
@@ -121,7 +148,7 @@ offset 0x10. A cell's tile SHALL be its folder's `tile.img`, there exactly when 
 #### Scenario: A kept tile read back
 
 - **WHEN** Cloudflare lacks a kept cell's tile hash, and the live site serves that path with bytes of
-  its entry's size, starting with an IMG header, that hash to its `hashes.json` entry
+  its entry's size, with `DSKIMG` at offset 0x10, that hash to its `hashes.json` entry
 - **THEN** the deploy job uploads it and creates the deployment
 
 ### Requirement: A cell's entry gives its tile
@@ -140,14 +167,25 @@ tiles); a build job's entry SHALL have it.
 - **WHEN** a build job's entry gives `tile` `{"bytes": 0, "version": 1, "url": "x"}`
 - **THEN** the deploy job fails and nothing is deployed
 
-### Requirement: Cells built before tiles are built again
+### Requirement: A cell lacks its tile until built with the current tile version
 
-The plan job SHALL also choose, within the same 48 and order, each covered cell its tile index lists
-whose entry has no `tile` or a `tile` of a `version` other than the current tile version.
+The plan job SHALL read a cell as without its tile when its entry has no `tile` and its `t0-3m` or `t1-4` (a split cell's in any
+quarter) counts a polygon, or has a `tile` of a `version` other than the current tile version. A cell
+whose `t0-3m` and `t1-4` count no polygon SHALL need no tile, whatever its `tile`.
 
 #### Scenario: A cell from before this change
 
-- **WHEN** a tile index lists a cell built today with the current recipe and no `tile`
+- **WHEN** a tile index lists a cell built today with the current recipe, polygons in `t0-3m`, and no `tile`
+- **THEN** the run builds it again
+
+#### Scenario: A flat cell from before this change
+
+- **WHEN** a tile index lists a cell built today with the current recipe, `t0-3m` and `t1-4` empty, `t0-2m` left out, and no `tile`
+- **THEN** the run doesn't build it
+
+#### Scenario: A tile of an older tile version
+
+- **WHEN** a tile index lists a cell whose `tile` is `{"bytes": 3000000, "version": 1}`, and the current tile version is 2
 - **THEN** the run builds it again
 
 #### Scenario: A flat cell with the current tile version
@@ -298,8 +336,8 @@ for `.gz`, `application/json` for `.json`, `text/html` for `.html`, `text/plain`
 
 A whole cell's entry in a tile index SHALL hold exactly `recipe`, `built` (YYYY-MM-DD), `sources` (the
 `lidar`, `dem10m` and `none` fractions), `projects` (the lidar projects meeting its frame, ids of 1 to 100 letters, digits, `_` and `-`), `layers`: for each of
-`t0-3m`, `t0-2m` and `t1-4`, its `bytes` and, per tier, its `polygons` and `points`, and `tile`. A split cell's entry SHALL
-hold the same with `quarters` in place of `layers`.
+`t0-3m`, `t0-2m` and `t1-4`, its `bytes` and, per tier, its `polygons` and `points`, and `tile`, which only a cell built before
+tiles may lack. A split cell's entry SHALL hold the same with `quarters` in place of `layers`.
 
 #### Scenario: A whole cell's entry
 
@@ -325,3 +363,98 @@ hold the same with `quarters` in place of `layers`.
 
 - **WHEN** a build job's `entry.json` has no `tile`
 - **THEN** the deploy job fails and nothing is deployed
+
+### Requirement: A run builds missing and stale cells, at most 48
+
+The plan job SHALL read the live manifest and tile indexes and choose, the areas in list order and each
+area's coverage in order, each covered cell once that its tile's `cells` and `quartered` don't list, lists with another recipe
+number, lists as built more than 300 days ago, or lists whole with `t0-2m` left out (not empty), or lists without its tile, at most
+48, in jobs of 3 cells. With none to
+build, no build job SHALL run, nor a deploy job unless the live manifest is version 1.
+
+#### Scenario: A stale cell
+
+- **WHEN** a cell was built with recipe 0 and the current recipe is 1
+- **THEN** the next run builds it again
+
+#### Scenario: The yearly refresh
+
+- **WHEN** a cell was built 2025-11-01 and the plan runs on 2026-11-23
+- **THEN** the run builds it again; on 2026-06-01 it would not have
+
+#### Scenario: Nothing left
+
+- **WHEN** the live manifest is version 2 and every cell of every area is built with the current recipe
+  and has its tile of the current tile version, or none needed
+- **THEN** the run ends after the plan job
+
+#### Scenario: A whole cell built without its 2 m layer
+
+- **WHEN** its tile index lists a cell in `cells`, built today with the current recipe, with its `t0-2m` left out
+- **THEN** the run builds it again
+
+#### Scenario: A split cell with a quarter's 2 m layer left out
+
+- **WHEN** its tile index lists a cell in `quartered`, built today with the current recipe, with one quarter's `t0-2m` left out
+- **THEN** the run doesn't build it
+
+#### Scenario: A flat cell
+
+- **WHEN** its tile index lists a cell built today with the current recipe, every layer empty, with no `tile`
+- **THEN** the run doesn't build it
+
+#### Scenario: The first run on the grid
+
+- **WHEN** the live manifest is version 1
+- **THEN** the plan reads its built cells as built, and builds none of them again for the move onto the grid;
+  those with polygons in `t0-3m` or `t1-4` are built again for their tiles
+
+### Requirement: The manifest lists quartered cells apart from whole ones
+
+Each tile index SHALL have `quartered` (possibly empty) beside `cells`, mapping each split cell to its
+`recipe`, `built`, `sources`, `projects`, `tile` (as a whole cell's) and `quarters`: exactly its four, qrow then qcol, each with exactly
+`layers`, counted and checked as a whole cell's are, the left-out marker's rules included. A
+`quartered` entry SHALL have no `layers`, and a `cells` entry no `quarters`. A cell SHALL be in at
+most one of `cells` and `quartered`.
+
+#### Scenario: A region with one split cell
+
+- **WHEN** a run publishes `158_-424` whole and `158_-425` split
+- **THEN** their tile index's `cells` lists `158_-424` only, and its `quartered` maps `158_-425` to an entry
+  whose `quarters` holds `316_-850`, `316_-849`, `317_-850` and `317_-849`, each with per-layer `bytes`
+  and per-tier `polygons` and `points`
+
+#### Scenario: No split cell
+
+- **WHEN** a tile has no split cell
+- **THEN** its `quartered` is `{}`
+
+#### Scenario: A cell listed both ways
+
+- **WHEN** a live tile index lists a cell in both `cells` and `quartered`
+- **THEN** the plan job fails with "the live manifest is not valid" and nothing is built
+
+#### Scenario: A quartered cell missing a quarter
+
+- **WHEN** a build job's entry for a split cell lists three quarters
+- **THEN** the deploy job fails and nothing is deployed
+
+#### Scenario: Quarters out of order
+
+- **WHEN** a live tile index's `quartered` entry lists `316_-849` before `316_-850`
+- **THEN** the plan job fails with "the live manifest is not valid" and nothing is built
+
+#### Scenario: A live entry with both forms
+
+- **WHEN** a live tile index's `quartered` entry for a cell also has `layers`
+- **THEN** the plan job fails with "the live manifest is not valid" and nothing is built
+
+#### Scenario: The marker on a quarter's zoomed-out layer
+
+- **WHEN** a live tile index gives a quarter's `t1-4` `bytes` 0 with tier `0` counted
+- **THEN** the plan job fails with "the live manifest is not valid" and nothing is built
+
+#### Scenario: A live manifest from before this change
+
+- **WHEN** the live manifest is version 1 and its regions have no `quartered` key
+- **THEN** the plan and deploy jobs read it as a manifest with no split cell

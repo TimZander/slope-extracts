@@ -13,7 +13,9 @@
   allows only GitHub's checkout, upload-artifact and download-artifact actions, so no setup-java.
 - Places the deploy job refuses an extra file today: `publish.read_artifacts` (`MAX_FILE_BYTES`
   20 MiB), `check_cell_bytes`, `deploy/check_cell.py`, and `deploy/pages.mjs` (`CELL_FILE`, `TYPES`).
-- The site holds about 7,000 files; one tile per cell with polygons adds about 2,300 (limit 19,000).
+- The live site (2026-12-05) lists 4,106 built cells, 2,358 of them with polygons in `t0-3m` or `t1-4`,
+  226 of them split; it holds about 9,070 files, about 11,400 with a tile per cell with polygons
+  (limit 19,000). The largest split cell has 17.9 MB of gzip `t0-3m` + `t1-4`.
 
 ## Goals / Non-Goals
 
@@ -44,40 +46,57 @@ the size the entry gives.
 4. **Tiles are published as soon as the change merges.** The reader's use of them waits for its own
    watch test of a map joined from many tiles.
 
-### Claude's
+### Confirmed by the owner (2026-12-05, after the first spec review)
+
+Proposed by Claude, put to the owner because the reader depends on them, and confirmed as written.
 
 5. **Tile version, not recipe:** `tile.version` (starting at 1, `TILE_VERSION` in the code) changes
    when the tile's form changes, so the plan rebuilds cells for a tile change without a recipe bump
    that would claim the geometry changed. Rebuilding re-reads elevation (about 10 minutes a cell)
    rather than compiling from the live layer files: the plan and build jobs stay as they are, and a
-   rebuild is what the plan already knows how to schedule. Cost: about 49 runs of 48 cells before new
-   cells are reached, on a public repository's free minutes.
+   rebuild is what the plan already knows how to schedule. 
 6. **`tile` sits at the cell level of an entry**, whole or split, never inside a quarter: one tile per
    cell, and the reader refuses unknown keys inside a quarter's entry but not on a cell's.
 7. **`bytes` 0 means no tile**: a cell whose `t0-3m` and `t1-4` hold no polygon has no tile and no
    file, as an empty layer has none. A tile index entry may lack `tile` (cells built before this
    change, until rebuilt); a build job's entry must have it.
-8. **A tile over 20 MiB, or a failed compile, fails the cell**, which keeps its previous files: the
-   same as a quarter's `t0-3m` or `t1-4` over a limit. The spike's largest was 8.9 MB.
-9. **The tile's map number is `7RRRCCCC`**: `7`, the cell's row + 360 in three digits, its column +
+8. **The tile's map number is `7RRRCCCC`**: `7`, the cell's row + 360 in three digits, its column +
    720 in four. Unique per cell, eight digits as mkgmap requires, and computable by the reader, which
    must stage a tile as `<map number>.img` to join it.
-10. **mkgmap options, from the spike:** `--mapname`, `--description="Slope <cell>"`,
+9. **mkgmap options, from the spike,** and no `--area-name` (the reader's marker for its own maps; a
+    tile has no need of it): `--mapname`, `--description="Slope <cell>"`,
     `--family-id=65300`, `--product-id=1`, `--series-name=slope-shading`, `--family-name="Custom
     Maps"`, `--draw-priority=31`, `--add-pois-to-areas`,
     `--index`, `--remove-short-arcs`, `--code-page=1252`. No TYP, no `--gmapsupp`. Transparency is the Polish header's `Transparent=Y`.
-11. **Java is the runner's**, `$JAVA_HOME_17_X64/bin/java`, unpinned: it runs vendored, hash-checked
+### Answers to the first spec review's questions (owner, 2026-12-05)
+
+10. **Flat cells aren't rebuilt for a tile.** A cell whose `t0-3m` and `t1-4` count no polygon needs no
+    tile, so the backfill is the 2,358 cells with polygons, about 49 runs of 48, not all 4,106 (about
+    86 runs). Rejected: rebuilding every cell without `tile` (about 1,750 cells re-reading elevation to
+    record "no tile").
+11. **A tile over 20 MiB is left out with a warning**, the entry giving `tile` `bytes` 0 at the current
+    tile version, so the cell is not planned again; the reader compiles such a cell itself, as today.
+    Rejected: failing the cell (it would keep its old entry, without `tile`, and be planned again every
+    run, forever); a tile per quarter (four files and four joins for a case not yet seen).
+12. **`--product-version` is the ISO week of the cell's `built` date**, `YY × 100 + week`, as the reader
+    numbers its own maps. Rejected: mkgmap's default, a fixed value.
+
+### Claude's
+
+13. **Java is the runner's**, `$JAVA_HOME_17_X64/bin/java`, unpinned: it runs vendored, hash-checked
     jars on files the job wrote itself, and a runner-image change would show as a failed compile.
-12. **The tile check is the cell-file check for `tile.img`**: wherever the deploy job checks a cell's
+14. **The tile check is the cell-file check for `tile.img`**: wherever the deploy job checks a cell's
     files (artifact, read-back, re-upload of a kept file Cloudflare lacks), a tile is checked by
     structure and size, so those requirements don't change.
-
-## Open questions
-
-1. **`--product-version`** (the Map Version a watch shows). Assumption: the ISO week of the cell's
-   `built` date, `YY × 100 + week`, as the reader numbers its own maps. The spike used a fixed value.
-2. **`--area-name`**. The reader passes a marker there for its own maps; a tile has no need of it.
-   Assumption: not passed.
+15. **A failed compile fails the cell**, which keeps its previous files, as any failed cell does: mkgmap
+    exiting with an error, writing no tile, or running over 10 minutes (it is then ended, so a hung JVM
+    can't hold the job to its 300-minute limit and every later run behind it). The spike's longest
+    compile was 8.7 s.
+16. **Polygon order in a tile:** `t0-3m` first, each file's order, a split cell's quarters by qrow then
+    qcol, so two builds of a cell write the same Polish source.
+17. **The deploy job doesn't check that a tile exists exactly when the layers count polygons**: an
+    oversize tile is legitimately absent, and the build job's own rule is tested. It checks only the
+    entry's `tile` against the folder.
 
 ## Risks
 
