@@ -6,7 +6,7 @@
       "A tile draws each tier at its own level": null,
       "A tile's polygons carry their class's type code": null,
       "A tile is compiled with fixed options": null,
-      "A compile that hangs fails its cell": null,
+      "A compile the runner fails fails its cell": null,
       "A compiled tile that fails or is too large is left out": null,
       "mkgmap is vendored and checked before every compile": null,
       "A tile passes the deploy job's checks only as an IMG of its entry's size": null,

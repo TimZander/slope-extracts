@@ -18,8 +18,8 @@
 
 ## 3. Reviews
 
-- [ ] 3.1 `/security-review` on the diff, and the attack tests of 1.2 run and refused
-- [ ] 3.2 `/sdd:conformance-review prebuilt-cell-tiles`
+- [x] 3.1 `/security-review` on the diff, and the attack tests of 1.2 run and refused
+- [x] 3.2 `/sdd:conformance-review prebuilt-cell-tiles`
 
 ## 4. Records
 

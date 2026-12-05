@@ -85,6 +85,10 @@ Proposed by Claude, put to the owner because the reader depends on them, and con
     mkgmap exiting with an error or writing no tile publishes the cell with `tile` `bytes` 0, like an
     oversize tile, so a cell mkgmap can't compile isn't rebuilt every run. A compile over 10 minutes
     still fails the cell: a hang may be transient. Rejected: failing the cell (the same endless loop).
+    Refined after the conformance review (owner, 2026-12-05): only mkgmap's own failures are left out,
+    told apart by its `Mkgmap version` line on stderr. A JVM that never started mkgmap (no heap, jars it
+    can't load), a run killed by a signal, or no Java fails the cell, so a runner problem is retried
+    rather than leaving up to 48 cells a run without tiles for good.
 
 ### Claude's
 

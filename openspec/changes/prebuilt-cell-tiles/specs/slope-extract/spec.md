@@ -87,25 +87,42 @@ column + 720 in 4.
 - **WHEN** a cell is built on 2027-01-01, in ISO week 53 of ISO week-year 2026
 - **THEN** mkgmap is given `--product-version=2653`
 
-### Requirement: A compile that hangs fails its cell
+### Requirement: A compile the runner fails fails its cell
 
 A cell SHALL fail, keeping its previous files, when its mkgmap run lasts longer than 10 minutes, which
-ends it.
+ends it; when Java can't be started; when the run is ended by a signal; or when it exits with an error
+before mkgmap printed its version line (`Mkgmap version`), as when the JVM can't reserve its heap.
 
 #### Scenario: A compile that hangs
 
 - **WHEN** mkgmap is still running 10 minutes after it started
 - **THEN** it is ended, the cell fails, and the job goes on to its next cell
 
+#### Scenario: The JVM doesn't start mkgmap
+
+- **WHEN** Java exits with status 1 and no `Mkgmap version` line, having failed to reserve its heap
+- **THEN** the cell fails and keeps its previous files, and the next run builds it again
+
+#### Scenario: Killed for memory
+
+- **WHEN** the mkgmap run is killed by signal 9
+- **THEN** the cell fails and keeps its previous files
+
+#### Scenario: No Java
+
+- **WHEN** the Java the build job is given doesn't exist
+- **THEN** the cell fails and keeps its previous files
+
 ### Requirement: A compiled tile that fails or is too large is left out
 
-When mkgmap exits with an error, writes no tile, or writes one over 20 MiB, the build job SHALL publish
+When mkgmap, having printed its version line, exits with an error, or writes no tile, or writes one over
+20 MiB, the build job SHALL publish
 the cell without a compiled tile, its entry giving `tile` `bytes` 0 and the current compiled-tile
 version, and log a GitHub `::warning::` annotation naming the cell.
 
 #### Scenario: mkgmap fails
 
-- **WHEN** mkgmap exits with status 1 on a cell's Polish source
+- **WHEN** mkgmap prints its version line, then exits with status 1 on a cell's Polish source
 - **THEN** the cell is published with its layer files, no `tile.img` and `tile` `bytes` 0, and the job
   logs a warning naming the cell
 
