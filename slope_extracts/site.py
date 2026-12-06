@@ -12,6 +12,7 @@ slope-extracts) from a manifest of file hashes:
     cells/<cell>/<quarter>/<layer>.json.gz
                                         a split cell's quarter's layer
     hashes.json                         every other file's Pages hash, so a deploy needn't read it back
+    retry.json                          the cells whose build failed, built after every other cell
     404.html, LICENSE.txt
     _headers                            sent beside the deployment, not as one of its files
 
@@ -489,14 +490,15 @@ def validate_tile_index(doc, tile, tile_entry):
 
 # --- the plan ------------------------------------------------------------------------------------
 
-def plan(areas, live, current_recipe, max_cells, per_job, today=None, refresh_days=None, tile_version=None):
+def plan(areas, live, current_recipe, max_cells, per_job, today=None, refresh_days=None, tile_version=None, retry=()):
     """The cells this run builds, as job chunks of plain cell ids: [[cell, ...], ...].
 
     `live` is fetch_live's view of the live site (None: no site yet). A covered cell is built when the
     live site lacks it, built it with another recipe or more than `refresh_days` ago (the yearly refresh),
     or lists it whole with t0-2m left out (not empty: a split cell's left-out quarter, or an empty layer,
     would only build the same again), or lacks its compiled tile (`tile_version`, default the current
-    one). At most `max_cells` per run, in the areas' order, each cell once.
+    one). At most `max_cells` per run, in the areas' order, each cell once; those `retry` lists (the live
+    retry.json's cells) after every other ("The plan builds failed cells last").
     """
     import datetime
     today = today or datetime.date.today()
@@ -513,7 +515,8 @@ def plan(areas, live, current_recipe, max_cells, per_job, today=None, refresh_da
                 or (not is_split(e) and left_out(e['layers'][OPTIONAL_LAYER]))
                 or lacks_tile(e, tile_version)):
             todo.append(c)
-    todo = todo[:max_cells]
+    last = set(retry)
+    todo = ([c for c in todo if c not in last] + [c for c in todo if c in last])[:max_cells]
     return [todo[i:i + per_job] for i in range(0, len(todo), per_job)]
 
 
@@ -539,6 +542,9 @@ HEADERS = """/*
   Cache-Control: public, max-age=300
 
 /hashes.json
+  Cache-Control: public, max-age=300
+
+/retry.json
   Cache-Control: public, max-age=300
 """
 
@@ -573,10 +579,41 @@ The derivation (the code that computes slope classes and writes these files) is 
 """
 
 
+# --- the retry list ---------------------------------------------------------------------------------
+# Requirements: The site lists the cells that failed; The retry list read back is checked; The plan builds
+# failed cells last.
+
+RETRY_FILE = 'retry.json'
+RETRY_CELL = re.compile(r'^-?\d+_-?\d+$')
+
+
+def validate_retry(doc):
+    """The cells a retry list names, when it is of its form; ValueError otherwise."""
+    if not isinstance(doc, dict) or set(doc) != {'format', 'version', 'cells'}:
+        raise ValueError('it must have exactly format, version and cells')
+    if doc['format'] != 'slope-retry' or doc['version'] != 1:
+        raise ValueError('it is not slope-retry version 1')
+    cells = doc['cells']
+    if not isinstance(cells, list):
+        raise ValueError('cells is not a list')
+    for c in cells:
+        if not isinstance(c, str) or not RETRY_CELL.fullmatch(c):
+            raise ValueError(f'{c!r} is not a cell id')
+    if cells != sorted(set(cells), key=grid.compare_key):
+        raise ValueError('cells must be each once, in row then column order')
+    return cells
+
+
+def retry_bytes(cells):
+    """retry.json's bytes for these cells: each once, in row then column order."""
+    doc = {'format': 'slope-retry', 'version': 1, 'cells': sorted(set(cells), key=grid.compare_key)}
+    return (json.dumps(doc, indent=1) + '\n').encode()
+
+
 def site_files(tiles):
     """Every file the deployment names: each tile's index (and overview, with a built cell), every built
     cell's files, and the fixed files. `_headers` goes beside the deployment, so it isn't one."""
-    paths = ['manifest.json', 'hashes.json', '404.html', 'LICENSE.txt']
+    paths = ['manifest.json', 'hashes.json', RETRY_FILE, '404.html', 'LICENSE.txt']
     for t, doc in tiles.items():
         paths.append(tile_index_path(t))
         built = {**doc['cells'], **doc['quartered']}
@@ -598,10 +635,13 @@ def main_plan(argv=None):
     try:
         areas = load_areas()
         live = publish.fetch_live(publish.SITE_URL, publish.http_get, first_deploy=publish.first_deploy_on())
+        # no live manifest (none yet, or the first-deploy switch): no retry.json is read
+        retry = publish.fetch_retry(publish.SITE_URL, publish.http_get) if live is not None else []
     except (ValueError, RuntimeError, OSError, json.JSONDecodeError) as e:
         print(f'::error::{publish.safe(str(e))}', file=sys.stderr)
         return 1
-    chunks = plan(areas, live, recipe.RECIPE, MAX_CELLS_PER_RUN, CELLS_PER_JOB, tile_version=tile.TILE_VERSION)
+    chunks = plan(areas, live, recipe.RECIPE, MAX_CELLS_PER_RUN, CELLS_PER_JOB, tile_version=tile.TILE_VERSION,
+                  retry=retry)
     jobs = [' '.join(chunk) for chunk in chunks]
     print(f'jobs={json.dumps(jobs)}')
     print(f'count={sum(len(c) for c in chunks)}')

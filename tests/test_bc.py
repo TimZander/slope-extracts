@@ -211,7 +211,7 @@ def test_build_cell_main_takes_each_cells_source_from_the_areas(tmp_path, monkey
     areas.write_text(json.dumps([CO, BC]))
     seen = {}
     monkeypatch.setattr(build_cell, 'build', lambda c, out, dem_paths=None, source='3dep', **k: seen.setdefault(c, source))
-    assert build_cell.main([DILLON, '196_-470', '--out', str(tmp_path / 'o'), '--areas', str(areas)]) == 0
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=[DILLON, '196_-470', '--out', str(tmp_path / 'o'), '--areas', str(areas)]) == 0
     assert seen == {DILLON: '3dep', '196_-470': 'hrdem'}
 
 
@@ -337,7 +337,7 @@ def test_a_cell_no_area_covers_fails_its_build(tmp_path, monkeypatch):
     areas.write_text(json.dumps([CO, BC]))
     built = []
     monkeypatch.setattr(build_cell, 'build', lambda c, *a, **k: built.append(c))
-    assert build_cell.main(['0_0', DILLON, '--out', str(tmp_path / 'o'), '--areas', str(areas)]) == 1
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=['0_0', DILLON, '--out', str(tmp_path / 'o'), '--areas', str(areas)]) == 1
     assert built == [DILLON]
     assert json.loads((tmp_path / 'o' / 'failed.json').read_text()) == ['0_0']
 
@@ -398,7 +398,7 @@ def test_a_job_that_cant_reach_the_catalogue_fails_its_hrdem_cells_fast(tmp_path
         return real_build(c, out, dem_paths, source=source, log=lambda *_: None)
     monkeypatch.setattr(build_cell, 'build', build)
     cells = ['196_-470', '196_-469', '196_-468', DILLON]
-    assert build_cell.main(cells + ['--out', str(tmp_path / 'o'), '--areas', str(areas)]) == 1
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=cells + ['--out', str(tmp_path / 'o'), '--areas', str(areas)]) == 1
     assert opener.calls == 4  # the first cell's one request, four tries; nothing sent after
     assert built == [DILLON]
     assert json.loads((tmp_path / 'o' / 'failed.json').read_text()) == cells[:3]

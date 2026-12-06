@@ -339,7 +339,7 @@ def test_a_second_run_reads_back_only_the_t1_4_and_keeps_the_rest_by_hash(tmp_pa
     artifact(tmp_path, [NEIGHBOUR])
     _c, out = run(tmp_path, live, name='second')
     read = [p for p in live.requests if not p.startswith('tiles/') or p == 'tiles/19_-54/index.json']
-    assert sorted(set(read) - {'manifest.json', 'hashes.json', 'tiles/19_-54/index.json'}) == [f'cells/{DILLON}/t1-4.json.gz']
+    assert sorted(set(read) - {'manifest.json', 'hashes.json', 'retry.json', 'tiles/19_-54/index.json'}) == [f'cells/{DILLON}/t1-4.json.gz']
     kept = json.loads((state_of(out) / 'kept.json').read_text())
     assert set(kept) == {f'/cells/{DILLON}/t0-3m.json.gz', f'/cells/{DILLON}/t0-2m.json.gz', f'/cells/{DILLON}/tile.img'}
     checks = json.loads((state_of(out) / 'checks.json').read_text())
@@ -698,7 +698,7 @@ def test_a_deployed_sites_hashes_list_exactly_its_files(live, tmp_path):
     assert r.returncode == 0, r.stderr
     files = json.loads((out / 'hashes.json').read_text())['files']
     assert sorted(files) == sorted([f'/cells/{DILLON}/t0-3m.json.gz', f'/cells/{DILLON}/t0-2m.json.gz',
-                                    f'/cells/{DILLON}/t1-4.json.gz', f'/cells/{DILLON}/tile.img', '/tiles/19_-54/index.json',
+                                    f'/cells/{DILLON}/t1-4.json.gz', f'/cells/{DILLON}/tile.img', '/tiles/19_-54/index.json', '/retry.json',
                                     '/tiles/19_-54/overview.json.gz', '/manifest.json', '/404.html', '/LICENSE.txt'])
     assert all(publish.PAGES_HASH.fullmatch(h) for h in files.values())
 
