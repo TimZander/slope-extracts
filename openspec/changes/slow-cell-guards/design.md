@@ -31,14 +31,20 @@ delays new work; cells that cross a block or cell edge still meet.
 
 2,304 m is 72 × 32: a whole number of pixels at every pixel size (1,152 at 2 m, 768 at 3 m), and its
 lines at multiples of 2,304 m fall on pixel edges in every frame, since each origin is a multiple of
-72 m. Two cells in a UTM zone therefore cut a region at the same lines, and a polygon crossing the
-cell edge passes or fails the area filter the same in both. About 1,152 px at 2 m, between the two
-sizes measured.
+72 m. Two cells in a UTM zone therefore cut a region at the same lines. A piece crossing the cell edge
+passes or fails the area filter the same in both when it lies within both frames (1 km past each cell);
+a block reaching past a frame is cut short there, as a whole region was before. About 1,152 px at 2 m,
+between the two sizes measured. Classifying and sieving stay over the whole frame; only making
+polygons, and what follows, is per block. Pieces are simplified alone, so where a region leaves a
+block line each side may drop its corner differently: slivers of up to the tolerance (1.8 or 2.7 m)
+plus a map unit, as between neighbouring classes today.
 
 Tier 0 only: its minimum areas are 2 pixels (8 m² at 2 m, 18 m² at 3 m), so a piece of a region cut
 off by a block line and dropped as too small is invisible. Tiers 1–4 drop pieces up to 2,500 m² (tier
 1) and 5 ha (tier 4), which a block line could cut off a large region and leave as a visible gap; their
-rasters are 9 to 1,296 times smaller, and no slow tier 1–4 polygon has been seen.
+band rasters are 9 to 1,296 times smaller, and no slow tier 1–4 polygon has been seen. Tier 1's cliffs
+are made at 2 m, tier 0's size, but sieved at 50 px and kept from 1,200 m², so a cut piece could show;
+they stay whole, and the time limit bounds them.
 
 Rejected: simplifying each ring alone (fast, but repairing the result is slower than today); not
 keeping topology (still 35 minutes on the largest polygon); blocks for every tier (visible gaps at
@@ -59,6 +65,14 @@ new session; past 60 minutes the parent kills the session's process group (so a 
 too), removes the cell's partial folder, reports the cell failed and goes on. 60 minutes is about 2.7×
 the slowest healthy cell; three cells at the limit stay within the job's 300 minutes. A child that
 exits non-zero is a failed cell too.
+
+What a job's cells share moves to a job state file the parent hands each child: a catalogue that went
+unanswered is written there and read by the next cell's process, so "A build job stops asking a
+catalogue that failed it" holds as before. The projects probe (`hrdem_probe`, once per process) runs
+once per `hrdem` cell instead of once per job: one small request per cell, accepted.
+
+A child is in its own session, so cancelling the job or its 300-minute timeout may leave it running;
+GitHub discards the runner after the job, so nothing is left behind.
 
 ### D4. Unbuffered output
 
@@ -81,6 +95,15 @@ checked; one answering 404 (the first run) lists none. The failure isn't read fr
 
 Rejected: a `failed` key in the manifest (the reader's contract); counting failures to skip a cell
 (owner chose back of the queue).
+
+### D6. Builder's choices (ADRs, learning mode)
+
+Not the owner's, each with an effect someone can see: deploying when only `retry.json` changes (else
+a cell failing alone is never listed); failing the plan on a broken `retry.json` rather than ignoring
+it (a broken manifest fails it too); its 1 MiB cap (the whole coverage's ids fit in under 100 KB);
+reading no `retry.json` without a live manifest (the first-deploy switch reads a placeholder as none);
+the check after deploy waiting on `hashes.json` and `retry.json` as well as the manifest (a deploy
+changing only them leaves the manifest as it was).
 
 ## Risks / Trade-offs
 

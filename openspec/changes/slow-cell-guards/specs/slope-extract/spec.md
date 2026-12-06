@@ -2,19 +2,19 @@
 
 ### Requirement: Tier 0 polygons are made block by block
 
-Tier 0's polygons (its bands at 3 m and at 2 m, and its cliffs) SHALL be made separately in each square
-block of 2,304 m whose edges lie at multiples of 2,304 m on the cell's UTM grid, so a region reaching
-several blocks becomes one polygon per block, each simplified and filtered by area on its own. Tiers 1–4
-SHALL be made from the whole buffered cell.
+Tier 0's polygons (its bands at 3 m and at 2 m, and its cliffs) SHALL be made from the class raster,
+classified and sieved over the whole buffered cell, separately in each square block of 2,304 m whose edges
+lie at multiples of 2,304 m on the cell's UTM grid: a region reaching several blocks becomes one polygon per
+block, each simplified and filtered by area on its own. Tiers 1–4 SHALL be made whole.
 
 #### Scenario: A region across a block line
 
 - **WHEN** a tier 0 region of one class reaches across the line at easting 460,800 m
-- **THEN** the layer holds a polygon on each side of it, meeting along that line, and none crossing it
+- **THEN** the layer holds a polygon on each side of it, and no polygon reaches more than 5 m across the line
 
 #### Scenario: Neighbouring cells cut alike
 
-- **WHEN** a tier 0 region crosses both the shared edge of two cells in one UTM zone and a block line
+- **WHEN** a tier 0 region within 1 km of the shared edge of two cells in one UTM zone crosses that edge and a block line
 - **THEN** both cells cut it along the same block line, and each keeps its own side of the cell edge
 
 #### Scenario: Tiers 1–4 stay whole
@@ -26,7 +26,8 @@ SHALL be made from the whole buffered cell.
 
 Each cell SHALL be built in a process of its own. A cell still building 60 minutes after it started
 SHALL be ended with every process it started, mkgmap included, and SHALL fail, keeping its previous
-files; the job SHALL go on to its next cell.
+files; the job SHALL go on to its next cell. A catalogue's failure SHALL carry over to the job's later cells,
+as "A build job stops asking a catalogue that failed it" says.
 
 #### Scenario: A cell that runs too long
 
@@ -37,6 +38,11 @@ files; the job SHALL go on to its next cell.
 
 - **WHEN** a cell reaches 60 minutes while its mkgmap run is going
 - **THEN** that mkgmap run is ended too, before the next cell starts
+
+#### Scenario: The catalogue fails in one cell's process
+
+- **WHEN** a job's first `hrdem` cell fails because every catalogue request went unanswered
+- **THEN** its second `hrdem` cell's process fails without sending a catalogue request
 
 #### Scenario: A cell's process fails
 
@@ -82,14 +88,20 @@ covers SHALL be left off.
 
 ### Requirement: The retry list read back is checked
 
-The plan and deploy jobs SHALL read the live `retry.json`, at most 1 MiB; one answering 404 SHALL list no
-cell. Either job SHALL fail when it answers otherwise than 200 or 404, is over 1 MiB, isn't of its form, or
-lists an id not of the form `<row>_<col>` or one twice. Listed cells no area covers SHALL be ignored.
+The plan and deploy jobs SHALL read the live `retry.json`, at most 1 MiB, unless they read no live
+manifest; one answering 404 SHALL list no cell. Either job SHALL fail when it answers otherwise, is over
+1 MiB, isn't of its form, or lists an id not of the form `<row>_<col>`, one twice, or out of row then
+column order. Listed cells no area covers SHALL be ignored, and its `hashes.json` entry SHALL be unchecked.
 
 #### Scenario: The first run after this change
 
 - **WHEN** the live site has no `retry.json`
 - **THEN** the plan chooses cells as before, and the deploy writes a `retry.json`
+
+#### Scenario: No live manifest
+
+- **WHEN** the first-deploy switch reads a placeholder site's manifest as none
+- **THEN** neither job requests `retry.json`, and the deploy writes one listing the run's failed cells
 
 #### Scenario: A list not of its form
 
@@ -278,3 +290,41 @@ run, nor a deploy job unless the live manifest is version 1.
 - **WHEN** the live manifest is version 1
 - **THEN** the plan reads its built cells as built, and builds none of them again for the move onto the grid;
   those with polygons in `t0-3m` or `t1-4` are built again for their tiles
+
+### Requirement: The deploy job checks the live site once deployed
+
+Once the deployment is created, the deploy job SHALL read the live site, with no credential, until its
+`manifest.json`, `hashes.json` and `retry.json` are the bytes it deployed, for at most 10 minutes. It SHALL
+then check that manifest and every tile index it lists as the plan job does, and, in each tile, one file of
+its first built cell that has one against that file's entry and the cell-file checks. The job SHALL fail
+otherwise, naming what failed.
+
+#### Scenario: A deployment that went live
+
+- **WHEN** the live site answers with the manifest, `hashes.json`, tile indexes and files just deployed
+- **THEN** the check passes, having read one cell file per tile with a built cell
+
+#### Scenario: A deployment slow to go live
+
+- **WHEN** the live manifest is the earlier one at first, then the one just deployed
+- **THEN** the check reads it again until it is, and passes
+
+#### Scenario: A deployment that changes only the retry list
+
+- **WHEN** the deployment changes `retry.json` and `hashes.json` only, and the live site serves the earlier ones at first
+- **THEN** the check reads them again until they are the ones deployed, and passes
+
+#### Scenario: A deployment that never goes live
+
+- **WHEN** the live manifest is still the earlier one after 10 minutes
+- **THEN** the deploy job fails
+
+#### Scenario: A broken live file
+
+- **WHEN** the live manifest is the one deployed but a tile index or the checked cell file is not the one its entry gives
+- **THEN** the deploy job fails, naming that file
+
+#### Scenario: The check holds no secret
+
+- **WHEN** the workflow is read
+- **THEN** the step that checks the live site has no secret in its environment and runs only after the deployment is created
