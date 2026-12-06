@@ -29,3 +29,30 @@ which a builder could read as the index tile's format version. The second spec r
 
 **Do differently:** before naming a new thing, grep the spec for the word; if it is taken, qualify it
 from the first draft ("compiled tile", `tile.img`) rather than renaming after review.
+
+## A job that hangs in silence: Python buffers when it isn't a terminal (2026-12-06)
+
+A build job ran into its 5-hour limit on every run for five days with an empty log after the setup steps.
+Python writes to a pipe in blocks, so every line the cells printed was lost when the job was killed, and
+the log said nothing about which cell or stage had stopped. Reproducing it locally took hours.
+
+**Do differently:** run Python unbuffered (`-u`) in every CI step whose progress matters, and put a time
+limit on each unit of work smaller than the job's own, so one stuck unit names itself in the log.
+
+## One polygon can cost hours: GEOS's simplify grows with holes (2026-12-06)
+
+A 100 km² slope region became one polygon of 5.5 million points and 263,000 holes. Simplifying it took 35
+minutes without keeping topology, far longer with it; repairing a ring-by-ring simplify took longer still.
+Cells had built in minutes for months before one such region turned up.
+
+**Do differently:** bound the size of what a geometry step is given (cut rasters into blocks before
+polygonising) rather than trusting the data's usual shape, and time the worst case, not the typical one.
+
+## A late scheduled run isn't a blocked one (2026-12-06)
+
+After an Actions policy was added, no scheduled build run started for about two hours, and the policy
+looked like the cause. A run dispatched by hand started at once, and a scheduled one started on its own
+soon after: GitHub had only been slow to fire the schedule.
+
+**Do differently:** before blaming a setting for missing scheduled runs, dispatch one by hand and wait a
+few cron periods; GitHub delays and drops scheduled runs under load.

@@ -178,7 +178,7 @@ def fetch_retry(site_url=SITE_URL, get=http_get):
     """The live retry.json's cells; none when it answers 404 (the first run with it). Read only over a
     live manifest, its hashes.json entry unchecked (it is rewritten, never kept). Raises RuntimeError when
     it answers otherwise or isn't of its form ("The retry list read back is checked")."""
-    status, body = get(f'{site_url}/{site.RETRY_FILE}', MAX_RETRY_BYTES)
+    status, body = get_retried(get, f'{site_url}/{site.RETRY_FILE}', MAX_RETRY_BYTES)
     if status == 404:
         return []
     if status != 200:
@@ -424,14 +424,11 @@ def assemble(artifacts_dir, out_dir, plan_jobs, plan_had_manifest, areas=None, s
     if plan_manifest_version is not UNSET and plan_manifest_version != version:
         raise RuntimeError(f'the deploy read manifest version {version}, the plan job {plan_manifest_version}')
     covered = set(coverage)
-    if not built and not failed and version != 1:
-        log('No cell was built this run: nothing to deploy.')
-        return _out(output, False)
     # the retry list: the live one's cells less those built now, plus those failed now; only covered cells
     live_retry = fetch_retry(site_url, get) if live is not None else []
     retry = sorted(({c for c in live_retry if c in covered} - set(built)) | set(failed), key=grid.compare_key)
-    if not built and version != 1 and live is not None and retry == live_retry:
-        log('No cell was built this run, and its failed cells are listed already: nothing to deploy.')
+    if not built and version != 1 and (live is None and not retry or live is not None and retry == live_retry):
+        log('No cell was built this run, and the retry list is unchanged: nothing to deploy.')
         return _out(output, False)
     cells = {c: e for c, e in (live['cells'] if live else {}).items() if c in covered}
     for cell, (entry, _p) in built.items():

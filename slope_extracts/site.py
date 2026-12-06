@@ -584,14 +584,14 @@ The derivation (the code that computes slope classes and writes these files) is 
 # failed cells last.
 
 RETRY_FILE = 'retry.json'
-RETRY_CELL = re.compile(r'^-?\d+_-?\d+$')
+RETRY_CELL = re.compile(r'^-?[0-9]+_-?[0-9]+$')
 
 
 def validate_retry(doc):
     """The cells a retry list names, when it is of its form; ValueError otherwise."""
     if not isinstance(doc, dict) or set(doc) != {'format', 'version', 'cells'}:
         raise ValueError('it must have exactly format, version and cells')
-    if doc['format'] != 'slope-retry' or doc['version'] != 1:
+    if doc['format'] != 'slope-retry' or type(doc['version']) is not int or doc['version'] != 1:
         raise ValueError('it is not slope-retry version 1')
     cells = doc['cells']
     if not isinstance(cells, list):

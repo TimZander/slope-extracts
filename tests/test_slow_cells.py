@@ -374,7 +374,7 @@ def test_a_run_whose_failed_cells_are_listed_already_deploys_nothing(tmp_path, l
     assert changed is False and not out.exists()
 
 
-def test_nothing_built_and_nothing_failed_reads_no_list(tmp_path, live):
+def test_nothing_built_and_nothing_failed_deploys_nothing(tmp_path, live):
     first_site(tmp_path, live)
     live.requests.clear()
     (tmp_path / 'artifacts').mkdir(exist_ok=True)
@@ -382,7 +382,7 @@ def test_nothing_built_and_nothing_failed_reads_no_list(tmp_path, live):
         import shutil
         shutil.rmtree(p)
     changed, _out = run(tmp_path, live, 'second', jobs=[])
-    assert changed is False and 'retry.json' not in live.requests
+    assert changed is False
 
 
 # Requirement: The site lists its files' hashes; The site sets its CORS and cache headers
@@ -584,3 +584,132 @@ def test_a_list_that_never_goes_live_fails_naming_it(tmp_path, live):
     with pytest.raises(RuntimeError, match='retry.json is not the one deployed'):
         publish.verify_live(str(out), URL, live.get, sleep=clock.sleep, clock=lambda: clock.now)
     assert 590 <= clock.now <= 640
+
+
+# --- conformance review: the scenarios' THENs asserted directly ------------------------------------
+
+MINI_LINE = 4384512.0  # a multiple of 2,304 m inside the mini cell's frame (northing, EPSG:26913)
+
+
+def _utm_y(poly, crs):
+    pts = [p for ring in poly for p in ring]
+    lats = [y * 360 / 2 ** 24 for y, _x in pts]
+    lons = [x * 360 / 2 ** 24 for _y, x in pts]
+    _xs, ys = warp_transform('EPSG:4326', crs, lons, lats)
+    return min(ys), max(ys)
+
+
+def _sides(polys, crs, line):
+    spans = [_utm_y(p, crs) for p in polys]
+    assert not any(lo < line - 5 and hi > line + 5 for lo, hi in spans)
+    return [s for s in spans if s[1] <= line + 5], [s for s in spans if s[0] >= line - 5]
+
+
+# ("A region across a block line"), at the production block size
+def test_a_region_across_a_real_block_line_has_a_polygon_each_side(mini_cell):
+    crs, t, w, h = dem.utm_frame(mini_cell, 2.0)
+    assert t.f - h * t.a < MINI_LINE < t.f
+    cls = np.ones((h, w), dtype='uint8')
+    cut = classes.polygons(cls, t, crs, mini_cell, [30], [30], 1.8, 8.0, block_m=recipe.BLOCK_M)
+    south, north = _sides(cut[30], crs, MINI_LINE)
+    assert south and north
+
+
+# ("Neighbouring cells cut alike")
+def test_neighbouring_cells_cut_a_region_at_the_same_line(monkeypatch):
+    from conftest import MINI
+    s, w, n, e = MINI
+    mid = (w + e) / 2
+    bounds = {'A': (s, w, n, mid), 'B': (s, mid, n, e)}
+    monkeypatch.setattr(grid, 'cell_bounds', lambda c: bounds[c])
+    monkeypatch.setattr(recipe, 'BUFFER_M', 200.0)
+    for c in ('A', 'B'):
+        crs, t, wd, ht = dem.utm_frame(c, 2.0)
+        cls = np.ones((ht, wd), dtype='uint8')
+        polys = classes.polygons(cls, t, crs, c, [30], [30], 1.8, 8.0, block_m=recipe.BLOCK_M)[30]
+        south, north = _sides(polys, crs, MINI_LINE)
+        assert south and north
+        # each keeps its own side of the cell edge
+        units = grid.to_units(mid)
+        xs = [x for p in polys for ring in p for _y, x in ring]
+        assert (max(xs) <= units + 1) if c == 'A' else (min(xs) >= units - 1)
+
+
+# ("Tiers 1-4 stay whole")
+def test_a_tier1_region_of_5_km_is_one_polygon(monkeypatch):
+    monkeypatch.setattr(grid, 'cell_bounds', lambda c: (39.58, -106.18, 39.64, -106.11))
+    monkeypatch.setattr(recipe, 'BUFFER_M', 200.0)
+    p = recipe.LOW_TIERS[0]
+    res = 3.0 * p['factor']
+    crs, t, w, h = dem.utm_frame('X', res)
+    assert w * res > 5000 and h * res > 5000
+    # a plane at 37 degrees: one 35-40 region over the whole frame
+    z = (np.arange(w, dtype='float32') * res * np.tan(np.radians(37.0)))[None, :].repeat(h, 0)
+    polys = build_cell._layer_bands(z, t, crs, 'X', dict(p, res=res))
+    assert len(polys[35]) == 1
+
+
+# Requirement: The build log shows each line as it is printed ("A cell ended at its limit")
+def test_a_cells_own_lines_reach_the_log_before_it_is_ended(tmp_path, capfd):
+    def command(cell, args, state):
+        # the real child command's interpreter and flags, with a stand-in for the module
+        return build_cell.child_command(cell, args, state)[:2] + ['-c', textwrap.dedent(f"""
+            import sys, time
+            print('{cell}: 7 lidar tile(s)')
+            print('{cell}: 2 m mosaic')
+            time.sleep(300)
+        """)]
+    rc, _out = _run([DILLON], tmp_path, command, seconds=2)
+    assert rc == 1
+    out, err = capfd.readouterr()
+    assert f'{DILLON}: 7 lidar tile(s)' in out and f'{DILLON}: 2 m mosaic' in out
+    assert f'::error::cell {DILLON} failed: its build ran over 2 seconds and was ended' in err
+
+
+# Requirement: The retry list read back is checked ("The first run after this change")
+def test_a_live_site_without_a_list_plans_as_before_and_gets_one(tmp_path, monkeypatch, capsys):
+    live = FakeSite()
+    first_site(tmp_path, live)
+    del live.files['retry.json']
+    live.set_hashes()
+    monkeypatch.setattr(publish, 'SITE_URL', URL)
+    monkeypatch.setattr(publish, 'http_get', live.get)
+    assert site.main_plan([]) == 0
+    jobs = json.loads(capsys.readouterr().out.split('jobs=', 1)[1].split('\n', 1)[0])
+    order = [c for c in site.site_coverage(AREAS) if c != DILLON]
+    assert ' '.join(jobs).split() == order[:48]
+    sitefake.artifact(tmp_path, [OTHER])
+    _c, out = run(tmp_path, live, 'second')
+    assert retry_of(out) == retry_doc([])
+
+
+# conformance review C5: an uncovered listed cell is dropped even when nothing was built
+def test_an_uncovered_listed_cell_is_dropped_when_nothing_was_built(tmp_path, live):
+    first_site(tmp_path, live)
+    live.files['retry.json'] = site.retry_bytes(['0_0'])
+    live.set_hashes()
+    import shutil
+    shutil.rmtree(tmp_path / 'artifacts')
+    (tmp_path / 'artifacts').mkdir()
+    changed, out = run(tmp_path, live, 'second', jobs=[])
+    assert changed is True and retry_of(out) == retry_doc([])
+
+
+# security review: the list's form is exact
+@pytest.mark.parametrize('doc', [dict(retry_doc([]), version=True), retry_doc(['1٥_2'])])
+def test_attack_a_list_with_a_boolean_version_or_other_digits_is_refused(doc):
+    with pytest.raises(ValueError):
+        site.validate_retry(doc)
+
+
+def test_a_list_that_answers_5xx_once_is_read_again(monkeypatch):
+    monkeypatch.setattr('time.sleep', lambda s: None)
+    s = FakeSite({'retry.json': site.retry_bytes([DILLON])})
+    calls = []
+
+    def get(url, limit):
+        calls.append(url)
+        if len(calls) == 1:
+            raise RuntimeError(f'{url} answered 503')
+        return s.get(url, limit)
+    assert publish.fetch_retry(URL, get) == [DILLON]
