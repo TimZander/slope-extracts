@@ -62,11 +62,15 @@ now on are cut. So two cells of the same recipe may differ in how their tier 0 i
 
 Each cell is built by a child process (`python -u -m slope_extracts.build_cell --one`), started in a
 new session; past 60 minutes the parent kills the session's process group (so a running mkgmap goes
-too), removes the cell's partial folder, reports the cell failed and goes on. 60 minutes is about 2.7×
+too), reports the cell failed and goes on. After any failed child (ended, non-zero, or killed by a
+signal, when its own cleanup can't run) the parent removes `<out>/<cell>`, so the artifact never holds
+a partial folder. 60 minutes is about 2.7×
 the slowest healthy cell; three cells at the limit stay within the job's 300 minutes. A child that
 exits non-zero is a failed cell too.
 
-What a job's cells share moves to a job state file the parent hands each child: a catalogue that went
+What a job's cells share moves to a job state file the parent hands each child, in a temporary folder
+outside `--out` (the artifact may hold only `jobs.txt`, `failed.json` and the job's cells). It is written
+whole to a temporary name and renamed, and one that can't be read means no failure recorded: a catalogue that went
 unanswered is written there and read by the next cell's process, so "A build job stops asking a
 catalogue that failed it" holds as before. The projects probe (`hrdem_probe`, once per process) runs
 once per `hrdem` cell instead of once per job: one small request per cell, accepted.
@@ -103,7 +107,9 @@ a cell failing alone is never listed); failing the plan on a broken `retry.json`
 it (a broken manifest fails it too); its 1 MiB cap (the whole coverage's ids fit in under 100 KB);
 reading no `retry.json` without a live manifest (the first-deploy switch reads a placeholder as none);
 the check after deploy waiting on `hashes.json` and `retry.json` as well as the manifest (a deploy
-changing only them leaves the manifest as it was).
+changing only them leaves the manifest as it was); not checking `/retry.json`'s `hashes.json` entry on
+read-back (it is rewritten, never kept, and read only to be merged; checking it would fail a deploy that
+reads files of two deployments, for no gain).
 
 ## Risks / Trade-offs
 

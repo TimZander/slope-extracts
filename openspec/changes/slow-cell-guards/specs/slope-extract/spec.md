@@ -46,8 +46,8 @@ as "A build job stops asking a catalogue that failed it" says.
 
 #### Scenario: A cell's process fails
 
-- **WHEN** a cell's process exits with an error
-- **THEN** the cell fails, keeping its previous files, and the job builds its next cell
+- **WHEN** a cell's process exits with an error, or is killed by signal 9 after writing a layer
+- **THEN** the cell fails, the job's artifact holds no folder for it, its previous files are kept, and the job builds its next cell
 
 ### Requirement: The build log shows each line as it is printed
 
@@ -91,7 +91,8 @@ covers SHALL be left off.
 The plan and deploy jobs SHALL read the live `retry.json`, at most 1 MiB, unless they read no live
 manifest; one answering 404 SHALL list no cell. Either job SHALL fail when it answers otherwise, is over
 1 MiB, isn't of its form, or lists an id not of the form `<row>_<col>`, one twice, or out of row then
-column order. Listed cells no area covers SHALL be ignored, and its `hashes.json` entry SHALL be unchecked.
+column order. Listed cells no area covers SHALL be ignored; `/retry.json`'s entry in `hashes.json` SHALL be
+unchecked.
 
 #### Scenario: The first run after this change
 
@@ -213,7 +214,7 @@ extension, the text after its name's last dot.
 ### Requirement: A deploy reads back only what it needs
 
 The deploy job SHALL read back from the live site `hashes.json`, `retry.json`, the kept cells' `t1-4` files (for the
-tile overviews) and each kept file `hashes.json` doesn't list, and deploy them from the bytes read; it SHALL
+tile overviews) and each kept file `hashes.json` doesn't list, and deploy the kept files from the bytes read; it SHALL
 take every other kept file's hash from `hashes.json` unread. With no live manifest it SHALL read no
 `hashes.json`; one answering 404 SHALL list nothing. A kept cell is one the new manifest lists and
 this run didn't build.
