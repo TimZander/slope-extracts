@@ -1,0 +1,14 @@
+# Throwaway diagnostic (deleted with its branch).
+name: diag-f-pr-write
+on:
+  push:
+    branches: [diag/actions-policy]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo ok
