@@ -1,0 +1,13 @@
+# Throwaway diagnostic (deleted with its branch): does a minimal pull_request_target workflow start?
+name: diag-h-prt-minimal
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo ok
