@@ -12,7 +12,7 @@
 - [x] 2.3 `site.py`: `retry.json`'s form and check, its header, the plan's order; `publish.py`: read it (plan and deploy), write it, deploy when only it changes, hash it
 - [x] 2.3b `publish.py` live check: wait until `manifest.json`, `hashes.json` and `retry.json` are the ones deployed
 - [x] 2.4 `.github/workflows/build.yml`: `python -u` in the build step; no other change
-- [ ] 2.5 Build `157_-441` and `157_-442` here with the change: times, polygon counts, and the tiles compile
+- [x] 2.5 Build `157_-441` and `157_-442` here with the change: times, polygon counts, and the tiles compile (ADR 0053: 1,510 s and 666 s, both tiles compiled)
 
 ## 3. Reviews
 
@@ -21,5 +21,5 @@
 
 ## 4. Records
 
-- [ ] 4.1 ADRs from 0049: the owner's three decisions (no recipe bump, 60 minutes, back of the queue), the block size and tier 0 only, `retry.json`, how the change was run (learning mode); lessons in `docs/lessons.md`
+- [x] 4.1 ADRs from 0049: the owner's three decisions (no recipe bump, 60 minutes, back of the queue), the block size and tier 0 only, `retry.json`, how the change was run (learning mode); lessons in `docs/lessons.md`
 - [x] 4.2 README: blocks, the time limit, `retry.json`

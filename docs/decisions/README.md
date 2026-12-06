@@ -58,3 +58,4 @@ one. A superseded record stays, with its status set to `superseded by NNNN`.
 | [0050](0050-blocks-without-a-recipe-bump.md) | Blocks apply to cells built from now on; no recipe bump | accepted |
 | [0051](0051-a-process-and-60-minutes-per-cell.md) | Each cell is built in a process of its own, ended after 60 minutes; the log is unbuffered | accepted |
 | [0052](0052-failed-cells-are-built-last.md) | Failed cells are listed in `retry.json` and built after every other cell | accepted |
+| [0053](0053-how-slow-cell-guards-was-run.md) | How slow-cell-guards was run | accepted |
