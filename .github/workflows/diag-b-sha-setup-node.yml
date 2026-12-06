@@ -1,0 +1,13 @@
+# Throwaway diagnostic (deleted with its branch): does the Actions policy allow actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444?
+name: diag-b-sha-setup-node
+on:
+  push:
+    branches: [diag/actions-policy]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444

@@ -1,0 +1,15 @@
+# Throwaway diagnostic (deleted with its branch): does the Actions policy allow actions/checkout@v4?
+name: diag-a-tag-checkout
+on:
+  push:
+    branches: [diag/actions-policy]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false

@@ -1,0 +1,15 @@
+# Throwaway diagnostic (deleted with its branch): does the Actions policy allow actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1?
+name: diag-c-sha-checkout
+on:
+  push:
+    branches: [diag/actions-policy]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
