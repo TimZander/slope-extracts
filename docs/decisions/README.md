@@ -54,3 +54,8 @@ one. A superseded record stays, with its status set to `superseded by NNNN`.
 | [0046](0046-a-tile-version-drives-rebuilds.md) | A compiled-tile version drives rebuilds for tiles; cells with no polygon need none | accepted |
 | [0047](0047-a-tile-that-fails-is-left-out.md) | A tile mkgmap rejects or over 20 MiB is left out with a warning; a hang, a jar or Java fails the cell | accepted |
 | [0048](0048-how-prebuilt-cell-tiles-was-run.md) | How prebuilt-cell-tiles was run | accepted |
+| [0049](0049-tier0-in-blocks.md) | Tier 0's polygons are made in 2,304 m blocks at fixed lines; tiers 1–4 stay whole | accepted |
+| [0050](0050-blocks-without-a-recipe-bump.md) | Blocks apply to cells built from now on; no recipe bump | accepted |
+| [0051](0051-a-process-and-60-minutes-per-cell.md) | Each cell is built in a process of its own, ended after 60 minutes; the log is unbuffered | accepted |
+| [0052](0052-failed-cells-are-built-last.md) | Failed cells are listed in `retry.json` and built after every other cell | accepted |
+| [0053](0053-how-slow-cell-guards-was-run.md) | How slow-cell-guards was run | accepted |

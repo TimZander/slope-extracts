@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "pins": {
+    "slope-extract": {
+      "Tier 0 polygons are made block by block": null,
+      "A cell's build ends after 60 minutes": null,
+      "The build log shows each line as it is printed": null,
+      "The site lists the cells that failed": null,
+      "The retry list read back is checked": null,
+      "The plan builds failed cells last": null,
+      "Deploying adds to the live site": "93a7c5829a77aa310bc72267dc30be90eb1b81b6096d5a819d2bdd0717db0818",
+      "The site sets its CORS and cache headers": "882aceae955f6a017c6c030c3a3e83c8841de426afb0e33b7b8cb5c21123015c",
+      "The site lists its files' hashes": "ee7cf13357ac9260f6bac398706ada02478bd6b40208537adcf48d985079e5a7",
+      "A deploy reads back only what it needs": "47c854a1a408bf103b5c4b254e81e664f9fafd49ee08b447462f69a1f4e1173c",
+      "The pipeline reads the live site past its edge cache": "8a7ecc54f1208e469ee3e0beee303718d2e32c3292066441b9235ee7e319180a",
+      "A run builds missing and stale cells, at most 48": "a2303f47e7e81e95f00e74a216f2d9cd9ca2d882f5bf94a45356764c7f849d49",
+      "The deploy job checks the live site once deployed": "8e6ce7d1cd64a972de160cfb4f84c5a5b5fdda8a043b6570d828c7e76c0a14de"
+    }
+  }
+}

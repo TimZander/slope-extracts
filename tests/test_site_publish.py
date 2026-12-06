@@ -81,7 +81,7 @@ def test_first_run_assembles_the_site(live, tmp_path):
     tiles = sorted(json.loads((out / 'manifest.json').read_text())['tiles'])
     assert files == sorted(['404.html', 'LICENSE.txt', f'cells/{DILLON}/t0-2m.json.gz', f'cells/{DILLON}/t0-3m.json.gz',
                             f'cells/{DILLON}/t1-4.json.gz', f'cells/{DILLON}/tile.img', f'tiles/{TILE}/overview.json.gz',
-                            'manifest.json']
+                            'manifest.json', 'retry.json']
                            + [f'tiles/{t}/index.json' for t in tiles])
     assert len(tiles_of(out)['coverage']) == 464 and len(tiles) == 12
 
@@ -385,7 +385,7 @@ def test_headers_never_set_cache_control_twice_on_a_path():
     assert rules['/*'] == ['Access-Control-Allow-Origin', 'X-Content-Type-Options']
     assert all(v == ['Cache-Control'] for k, v in rules.items() if k != '/*')
     assert set(rules) == {'/*', '/cells/*', '/tiles/:tile/index.json', '/tiles/:tile/overview.json.gz', '/LICENSE.txt',
-                          '/manifest.json', '/hashes.json'}
+                          '/manifest.json', '/hashes.json', '/retry.json'}
 
 
 def test_license_lists_the_projects_used():
@@ -994,14 +994,14 @@ def test_the_license_lists_a_split_cells_projects(live, tmp_path):
 # Requirement: The site holds at most 19,000 files ("Counting a split cell's files")
 def test_the_file_count_counts_a_split_cells_files(live, tmp_path, monkeypatch):
     split_artifact(tmp_path, 0, whole=[OTHER], split=[DILLON], left_out={QUARTERS[0]: ('t0-2m',)})
-    # 4 fixed files + 12 tile indexes + 2 tile overviews (DILLON's and OTHER's tiles) + 4 whole (3 layers and
-    # the compiled tile) + 12 split (11 quarter files and the compiled tile) = 34
-    monkeypatch.setattr(site, 'MAX_SITE_FILES', 33)
-    with pytest.raises(RuntimeError, match='34 files'):
-        run(tmp_path, live)
+    # 5 fixed files + 12 tile indexes + 2 tile overviews (DILLON's and OTHER's tiles) + 4 whole (3 layers and
+    # the compiled tile) + 12 split (11 quarter files and the compiled tile) = 35
     monkeypatch.setattr(site, 'MAX_SITE_FILES', 34)
+    with pytest.raises(RuntimeError, match='35 files'):
+        run(tmp_path, live)
+    monkeypatch.setattr(site, 'MAX_SITE_FILES', 35)
     _c, out = run(tmp_path, live, 'site2')
-    assert len(deployed(out) | {'hashes.json'}) == 34
+    assert len(deployed(out) | {'hashes.json'}) == 35
 
 
 # CLAUDE.md: the plan and deploy jobs use only the standard library (the deploy job holds the token);
@@ -1064,7 +1064,7 @@ def test_a_run_after_a_run_reads_back_only_the_t1_4_files(live, tmp_path):
     changed, out2 = run(tmp_path, live, 'site2')
     assert changed is True
     tiles = [f'tiles/{t}/index.json' for t in live_tile_docs(live)]
-    assert sorted(live.requests) == sorted(['manifest.json', 'hashes.json', f'cells/{DILLON}/t1-4.json.gz'] + tiles)
+    assert sorted(live.requests) == sorted(['manifest.json', 'hashes.json', 'retry.json', f'cells/{DILLON}/t1-4.json.gz'] + tiles)
     kept = json.loads((state_of(out2) / 'kept.json').read_text())
     hashes = json.loads(live.files['hashes.json'])['files']
     assert kept == {f'/cells/{DILLON}/{l}.json.gz': {'hash': hashes[f'/cells/{DILLON}/{l}.json.gz'],
@@ -1187,14 +1187,14 @@ def test_headers_go_beside_the_deployment_not_in_its_folder(live, tmp_path):
 # Requirement: The site holds at most 19,000 files ("Counting the hashes file")
 def test_the_file_count_counts_the_hashes_file_but_not_headers(live, tmp_path, monkeypatch):
     artifact(tmp_path, 0, [DILLON])
-    # manifest, hashes, 404, LICENSE, 3 layers, the compiled tile, the tile's overview, 12 tile indexes = 21;
-    # _headers isn't named
-    monkeypatch.setattr(site, 'MAX_SITE_FILES', 21)
+    # manifest, hashes, retry, 404, LICENSE, 3 layers, the compiled tile, the tile's overview, 12 tile
+    # indexes = 22; _headers isn't named
+    monkeypatch.setattr(site, 'MAX_SITE_FILES', 22)
     _c, out = run(tmp_path, live)
     files = site.site_files(tile_docs(out))
     assert 'hashes.json' in files and '_headers' not in files
-    monkeypatch.setattr(site, 'MAX_SITE_FILES', 20)
-    with pytest.raises(RuntimeError, match='21 files'):
+    monkeypatch.setattr(site, 'MAX_SITE_FILES', 21)
+    with pytest.raises(RuntimeError, match='22 files'):
         run(tmp_path, live, 'site2')
 
 
@@ -1248,7 +1248,7 @@ def test_assemble_and_hash_deploy_a_second_run_by_hash(live, tmp_path):
     live.requests.clear()
     _c, out2 = run(tmp_path, live, 'site2')
     tiles = [f'tiles/{t}/index.json' for t in live_tile_docs(live)]
-    assert sorted(live.requests) == sorted(['manifest.json', 'hashes.json', f'cells/{DILLON}/t1-4.json.gz'] + tiles)
+    assert sorted(live.requests) == sorted(['manifest.json', 'hashes.json', 'retry.json', f'cells/{DILLON}/t1-4.json.gz'] + tiles)
     r = node_hash(out2)
     assert r.returncode == 0, r.stderr
     deployment = json.loads((state_of(out2) / 'deployment.json').read_text())

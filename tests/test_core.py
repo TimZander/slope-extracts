@@ -125,7 +125,7 @@ def test_build_cell_end_to_end(mini_cell, cone_dem, tmp_path):
 
 
 def test_build_cell_main_names_a_failed_cell(tmp_path, capsys):
-    rc = build_cell.main(['not-a-cell', '--out', str(tmp_path), '--dem', 'x.tif'])
+    rc = build_cell.main(run_cell=build_cell.run_inline, argv=['not-a-cell', '--out', str(tmp_path), '--dem', 'x.tif'])
     assert rc == 1
     assert json.loads((tmp_path / 'failed.json').read_text()) == ['not-a-cell']
 
@@ -285,7 +285,7 @@ def test_build_a_quarters_2m_layer_still_too_large_is_left_out(mini_cell, cone_d
     assert all(entry['quarters'][q]['layers']['t0-2m']['bytes'] > 0 for q in QUARTERS[1:])
     assert any(m.startswith('::warning::') and mini_cell in m and '316_-850' in m and 't0-2m' in m for m in logged)
     out = tmp_path / 'out'
-    assert build_cell.main([mini_cell, '--out', str(out), '--dem', cone_dem]) == 0
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=[mini_cell, '--out', str(out), '--dem', cone_dem]) == 0
     assert not (out / 'failed.json').exists()
 
 
@@ -301,7 +301,7 @@ def test_build_a_quarters_3m_layer_too_large_fails_the_cell(mini_cell, cone_dem,
     with pytest.raises(RuntimeError, match='316_-850/t0-3m is .* over the .*-byte limit per file'):
         build_cell.build(mini_cell, str(tmp_path), [cone_dem], log=lambda *_: None)
     assert not (tmp_path / mini_cell).exists()
-    assert build_cell.main([mini_cell, '--out', str(tmp_path / 'o'), '--dem', cone_dem]) == 1
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=[mini_cell, '--out', str(tmp_path / 'o'), '--dem', cone_dem]) == 1
 
 
 def test_build_a_quarters_zoomed_out_json_too_large_fails_and_leaves_no_folder(
@@ -310,7 +310,7 @@ def test_build_a_quarters_zoomed_out_json_too_large_fails_and_leaves_no_folder(
     monkeypatch.setattr(build_cell, 'MAX_JSON_BYTES', 2_000_000)
     _pad_json(monkeypatch, 't1-4', 2_000_001)
     out = tmp_path / 'out'
-    rc = build_cell.main([mini_cell, '--out', str(out), '--dem', cone_dem])
+    rc = build_cell.main(run_cell=build_cell.run_inline, argv=[mini_cell, '--out', str(out), '--dem', cone_dem])
     assert rc == 1
     assert sorted(p.name for p in out.iterdir()) == ['failed.json', 'jobs.txt']
     assert json.loads((out / 'failed.json').read_text()) == [mini_cell]
@@ -326,7 +326,7 @@ def test_a_cell_that_fails_after_writing_a_layer_does_not_block_the_deploy(
     _pad_json(monkeypatch, 't1-4', 2_000_001, cell=mini_cell)
     jobs = f'{mini_cell} {other}'
     out = tmp_path / 'artifacts' / 'cells-0'
-    assert build_cell.main(jobs.split() + ['--out', str(out), '--dem', cone_dem]) == 1
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=jobs.split() + ['--out', str(out), '--dem', cone_dem]) == 1
     built = publish.read_artifacts(str(tmp_path / 'artifacts'), {mini_cell, other}, [jobs])
     assert set(built) == {other}
 
@@ -335,7 +335,7 @@ def test_a_split_cell_passes_the_deploy_checks(mini_cell, cone_dem, tmp_path, mo
     from slope_extracts import publish
     _pad_gzip(monkeypatch, 't0-2m', build_cell.MAX_FILE_BYTES, where=_whole)
     out = tmp_path / 'artifacts' / 'cells-0'
-    assert build_cell.main([mini_cell, '--out', str(out), '--dem', cone_dem]) == 0
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=[mini_cell, '--out', str(out), '--dem', cone_dem]) == 0
     built = publish.read_artifacts(str(tmp_path / 'artifacts'), {mini_cell}, [mini_cell])
     entry, paths = built[mini_cell]
     assert list(entry['quarters']) == QUARTERS and len(paths) == 13  # twelve layer files and the tile
@@ -368,7 +368,7 @@ def test_build_a_gzip_file_exactly_at_the_limit_stays_whole(mini_cell, cone_dem,
 def test_build_a_3m_layer_too_large_whole_splits_the_cell(mini_cell, cone_dem, tmp_path, monkeypatch):
     _pad_gzip(monkeypatch, 't0-3m', build_cell.MAX_FILE_BYTES, where=_whole)
     out = tmp_path / 'out'
-    assert build_cell.main([mini_cell, '--out', str(out), '--dem', cone_dem]) == 0
+    assert build_cell.main(run_cell=build_cell.run_inline, argv=[mini_cell, '--out', str(out), '--dem', cone_dem]) == 0
     entry = json.loads((out / mini_cell / 'entry.json').read_text())
     assert list(entry['quarters']) == QUARTERS
     assert all((out / mini_cell / q / 't0-3m.json.gz').exists() for q in QUARTERS)

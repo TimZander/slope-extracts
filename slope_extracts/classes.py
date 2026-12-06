@@ -1,6 +1,8 @@
 """Slope classes from a DEM, and their polygons clipped to the cell, in 24-bit map units."""
+import math
+
 import numpy as np
-from rasterio import features
+from rasterio import Affine, features
 from rasterio.warp import transform_geom
 from shapely import make_valid
 from shapely.geometry import Polygon, box, mapping, shape
@@ -37,15 +39,50 @@ def _ring_units(coords):
     return pts if len(pts) >= 3 else None
 
 
-def polygons(cls, transform, crs, cell_id, edges, keep, simplify, min_area):
+def _cuts(origin, n, res, block_m, down):
+    """Pixel indices 0 < i < n of the lines at multiples of block_m along one axis; `down` for rows
+    (coordinates falling as the index grows). Each must fall on a pixel edge."""
+    out = []
+    k = math.ceil(origin / block_m) - 1 if down else math.floor(origin / block_m) + 1
+    while True:
+        i = (origin - k * block_m) / res if down else (k * block_m - origin) / res
+        if i >= n:
+            return out
+        j = round(i)
+        if abs(i - j) > 1e-6:
+            raise ValueError(f'a block line falls inside a pixel ({k * block_m} m, origin {origin} m, {res} m pixels)')
+        if j > 0:
+            out.append(j)
+        k += -1 if down else 1
+
+
+def blocks(transform, width, height, block_m):
+    """[(row0, row1, col0, col1)] of the frame cut at multiples of block_m metres on its grid ("Tier 0
+    polygons are made block by block"), rows then columns."""
+    rows = [0, *_cuts(transform.f, height, -transform.e, block_m, True), height]
+    cols = [0, *_cuts(transform.c, width, transform.a, block_m, False), width]
+    return [(r0, r1, c0, c1) for r0, r1 in zip(rows, rows[1:]) for c0, c1 in zip(cols, cols[1:])]
+
+
+def _shapes(cls, transform, block_m):
+    if not block_m:
+        yield from features.shapes(cls, mask=cls > 0, transform=transform, connectivity=8)
+        return
+    for r0, r1, c0, c1 in blocks(transform, cls.shape[1], cls.shape[0], block_m):
+        w = cls[r0:r1, c0:c1]
+        yield from features.shapes(w, mask=w > 0, transform=transform * Affine.translation(c0, r0), connectivity=8)
+
+
+def polygons(cls, transform, crs, cell_id, edges, keep, simplify, min_area, block_m=None):
     """{lower bound: [polygon]} for the kept classes, each polygon a list of rings in map units,
     outer ring first. Simplified and filtered by area in metres before being reprojected and clipped,
-    so a polygon crossing the cell edge passes or fails the same in both cells."""
+    so a polygon crossing the cell edge passes or fails the same in both cells. With block_m, made per
+    block of the class raster (see blocks), each piece simplified and filtered on its own."""
     south, west, north, east = grid.cell_bounds(cell_id)
     cell = box(west, south, east, north)
     wanted = {i + 1: edges[i] for i in range(len(edges)) if edges[i] in keep}
     out = {edges[i - 1]: [] for i in wanted}
-    for geom, value in features.shapes(cls, mask=cls > 0, transform=transform, connectivity=8):
+    for geom, value in _shapes(cls, transform, block_m):
         bound = wanted.get(int(value))
         if bound is None:
             continue

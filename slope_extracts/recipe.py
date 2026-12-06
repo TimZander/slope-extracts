@@ -20,9 +20,15 @@ RECIPE = 2
 # 0.9 px, minimum area 2 px^2), as in the 1/2/3 m Buffalo comparison. Tier 0's seven classes are the
 # reader's "B" bands (recipe 2): finer steps from 27 to 35, one 35-45 band, then 45-50, 50-60 and cliffs.
 TIER0_EDGES = [27, 30, 32, 35, 45, 50]
-TIER0_BANDS_3M = dict(res=3.0, edges=TIER0_EDGES, keep=TIER0_EDGES, sieve=10, simplify=2.7, min_area=18.0)
-TIER0_BANDS_2M = dict(res=2.0, edges=TIER0_EDGES, keep=TIER0_EDGES, sieve=10, simplify=1.8, min_area=8.0)
-TIER0_CLIFFS = dict(res=2.0, edges=[60], keep=[60], sieve=6, simplify=1.8, min_area=8.0)
+# Tier 0's polygons are made per square block of BLOCK_M metres, at multiples of it on the UTM grid, so no
+# region grows into one polygon of millions of points (one of 5.5 million took hours to simplify). 72 x 32:
+# a whole number of pixels at every size, its lines on every frame's pixel edges (origins snap to 72 m).
+# The one number here whose change needs no RECIPE bump: it cuts polygons differently without changing
+# what they cover; the cells built before it was set keep their bytes (owner, 2026-12-06).
+BLOCK_M = 2304.0
+TIER0_BANDS_3M = dict(res=3.0, edges=TIER0_EDGES, keep=TIER0_EDGES, sieve=10, simplify=2.7, min_area=18.0, block_m=BLOCK_M)
+TIER0_BANDS_2M = dict(res=2.0, edges=TIER0_EDGES, keep=TIER0_EDGES, sieve=10, simplify=1.8, min_area=8.0, block_m=BLOCK_M)
+TIER0_CLIFFS = dict(res=2.0, edges=[60], keep=[60], sieve=6, simplify=1.8, min_area=8.0, block_m=BLOCK_M)
 
 # Tiers 1-4 come from the 3 m DEM, block-averaged by `factor`. Zoomed out, whole bands drop out,
 # never small areas (owner): 30-35 is gone from tier 1, cliffs fold into 45+ from tier 2, and tier 4

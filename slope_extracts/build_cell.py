@@ -20,7 +20,10 @@ import datetime
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
+import tempfile
 import time
 
 from rasterio import Affine
@@ -40,7 +43,8 @@ EMPTY = {'bytes': 0, 'tiers': {}}
 
 def _layer_bands(z, transform, crs, cell_id, p):
     cls = classes.classify(z, p['res'], p['edges'], p['sieve'])
-    return classes.polygons(cls, transform, crs, cell_id, p['edges'], p['keep'], p['simplify'], p['min_area'])
+    return classes.polygons(cls, transform, crs, cell_id, p['edges'], p['keep'], p['simplify'], p['min_area'],
+                            block_m=p.get('block_m'))
 
 
 def build(cell_id, out_dir, dem_paths=None, log=print, today=None, source='3dep'):
@@ -236,33 +240,147 @@ def _http_exists(url):
         return False
 
 
-def main(argv=None):
-    """Cells are given as plain ids, as the workflow's plan lists them; the list as given is written to
-    <out>/jobs.txt, which the deploy job checks the artifact against."""
+# A cell still building after this long is ended, with every process it started ("A cell's build ends
+# after 60 minutes"): about 2.7 times the slowest healthy cell seen (22 minutes); three fit in a job.
+CELL_SECONDS = 3600
+
+
+def parse_args(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument('cells', nargs='+')
+    ap.add_argument('cells', nargs='*')
     ap.add_argument('--out', required=True)
     ap.add_argument('--dem', action='append')
     ap.add_argument('--areas', default='areas.json')
+    # the child's entry: build this one cell, with the job's state file
+    ap.add_argument('--one')
+    ap.add_argument('--state')
     args = ap.parse_args(argv)
+    if (args.one is None) == (not args.cells):
+        ap.error('give the cells to build, or --one <cell>')
+    if args.one is not None and not args.state:
+        ap.error('--one needs --state')
+    return args
+
+
+def _load_state(path):
+    """The job state file: what a job's cells share. One that can't be read records nothing."""
+    try:
+        with open(path) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def with_job_state(path, fn):
+    """Runs fn() with the job's shared state ("A build job stops asking a catalogue that failed it"): a
+    catalogue that went unanswered in an earlier cell's process stays unasked, and one that goes
+    unanswered now is written for the next. Written whole to a temporary name, then renamed."""
+    down = _load_state(path).get('catalogue_down')
+    if isinstance(down, str):
+        sources._CATALOGUE_DOWN = down
+    try:
+        return fn()
+    finally:
+        if sources._CATALOGUE_DOWN is not None:
+            tmp = f'{path}.{os.getpid()}.tmp'
+            with open(tmp, 'w') as fh:
+                json.dump({'catalogue_down': str(sources._CATALOGUE_DOWN)}, fh)
+            os.replace(tmp, path)
+
+
+def child_command(cell, args, state):
+    """The command that builds one cell in a process of its own, its output unbuffered."""
+    cmd = [sys.executable, '-u', '-m', 'slope_extracts.build_cell', '--one', cell, '--out', args.out,
+           '--areas', args.areas, '--state', state]
+    for d in args.dem or []:
+        cmd += ['--dem', d]
+    return cmd
+
+
+def _limit(seconds):
+    return f'{seconds // 60} minutes' if seconds >= 60 else f'{seconds} seconds'
+
+
+def run_child(cell, args, state, seconds=CELL_SECONDS, command=child_command):
+    """(built, why) for one cell built by a child process in a session of its own: past `seconds` the
+    whole session (the child and what it started, mkgmap included) is killed. `why` is None when the
+    child printed its own error."""
+    proc = subprocess.Popen(command(cell, args, state), stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        rc = proc.wait(timeout=seconds)
+        why = None
+    except subprocess.TimeoutExpired:
+        rc, why = None, f'its build ran over {_limit(seconds)} and was ended'
+    # whatever the child left running goes too, before the next cell starts
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    proc.wait()
+    if why:
+        return False, why
+    if rc < 0:
+        return False, f'its process was ended by signal {-rc}'
+    return rc == 0, None
+
+
+def _one(cell, args, cell_source, state):
+    with_job_state(state, lambda: build(cell, args.out, args.dem, source=cell_source[cell]))
+
+
+def run_inline(cell, args, state):
+    """run_child's stand-in for tests: the cell built in this process, its module state reset as a new
+    process would have it."""
+    sources._CATALOGUE_DOWN = None
+    sources._PROBED = False
+    try:
+        _one(cell, args, site.cell_sources(site.load_areas(args.areas)), state)
+    except Exception as e:
+        print(f'::error::cell {cell} failed: {e}', file=sys.stderr)
+        return False, None
+    return True, None
+
+
+def main(argv=None, run_cell=None):
+    """Cells are given as plain ids, as the workflow's plan lists them; the list as given is written to
+    <out>/jobs.txt, which the deploy job checks the artifact against. Each cell is built in a process of
+    its own (run_child); with --one, this process is that child."""
+    args = parse_args(argv)
     try:
         cell_source = site.cell_sources(site.load_areas(args.areas))
     except (OSError, ValueError) as e:
         print(f'::error::the areas list is not valid: {e}', file=sys.stderr)
         return 1
+    if args.one is not None:
+        try:
+            if args.one not in cell_source:
+                raise ValueError(f'no area covers cell {args.one}')
+            _one(args.one, args, cell_source, args.state)
+        except Exception as e:  # the parent removes any partial folder
+            print(f'::error::cell {args.one} failed: {e}', file=sys.stderr)
+            return 1
+        return 0
+    run_cell = run_cell or run_child
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, 'jobs.txt'), 'w') as fh:
         fh.write(' '.join(args.cells) + '\n')
     failed = []
-    for item in args.cells:
-        c = item
-        try:
+    # the job state file lives outside --out: the artifact holds only jobs.txt, failed.json and cells
+    with tempfile.TemporaryDirectory(prefix='slope-job-') as state_dir:
+        state = os.path.join(state_dir, 'state.json')
+        for c in args.cells:
             if c not in cell_source:
-                raise ValueError(f'no area covers cell {c}')
-            build(c, args.out, args.dem, source=cell_source[c])
-        except Exception as e:  # one cell's failure leaves the others' files; named, then the run fails
-            print(f'::error::cell {c} failed: {e}', file=sys.stderr)
-            failed.append(c)
+                print(f'::error::cell {c} failed: no area covers cell {c}', file=sys.stderr)
+                failed.append(c)
+                continue
+            ok, why = run_cell(c, args, state)
+            if not ok:
+                # a failed cell leaves no folder, however its process ended
+                shutil.rmtree(os.path.join(args.out, c), ignore_errors=True)
+                if why:
+                    print(f'::error::cell {c} failed: {why}', file=sys.stderr)
+                failed.append(c)
     if failed:
         with open(os.path.join(args.out, 'failed.json'), 'w') as fh:
             json.dump(failed, fh)

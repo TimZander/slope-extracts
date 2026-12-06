@@ -3,8 +3,8 @@ needs that the live site can't supply by hash.
 
     python -m slope_extracts.publish assemble --artifacts <dir> --out <dir> --state <dir>
 
-<out> gets this run's cells, each tile's index and overview, manifest.json (version 2), 404.html and
-LICENSE.txt, and the live files read back: every kept cell's t1-4 (the overviews are built from them)
+<out> gets this run's cells, each tile's index and overview, manifest.json (version 2), retry.json,
+404.html and LICENSE.txt, and the live files read back: every kept cell's t1-4 (the overviews are built from them)
 and any kept file the live hashes.json doesn't list. <state> gets kept.json (every other kept file's
 path, hash and size, and on the first run on the grid the version 1 path it is read from), checks.json
 (the hashes the Node step checks the read-back files and the live manifest and tile indexes against),
@@ -12,8 +12,8 @@ those live files' bytes under live/, and _headers. deploy/pages.mjs then hashes 
 hashes.json and the deployment's manifest, and uploads what Cloudflare lacks.
 
 It holds no credential: the Cloudflare token reaches only the two curl steps after it. It writes
-changed=true|false to $GITHUB_OUTPUT; false (nothing built this run on a version 2 site, or no cell at
-all) skips the deploy.
+changed=true|false to $GITHUB_OUTPUT; false (nothing built this run on a version 2 site and the retry
+list unchanged, or no cell at all) skips the deploy.
 
 Standard library only.
 """
@@ -36,6 +36,8 @@ SITE_URL = os.environ.get('SLOPE_SITE_URL', 'https://slope.timzander.com')
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_HASHES_BYTES = 4 * 1024 * 1024
+# retry.json's limit: every covered cell's id would fit in under 100 KB.
+MAX_RETRY_BYTES = 1024 * 1024
 PAGES_HASH = re.compile(r'^[0-9a-f]{32}$')
 ARTIFACT = re.compile(r'^cells-(\d+)$')
 JOB_CELL = re.compile(r'^-?\d+_-?\d+$')
@@ -172,6 +174,21 @@ def fetch_hashes(site_url=SITE_URL, get=http_get):
         raise RuntimeError(f'the live hashes.json is not valid: {e}')
 
 
+def fetch_retry(site_url=SITE_URL, get=http_get):
+    """The live retry.json's cells; none when it answers 404 (the first run with it). Read only over a
+    live manifest, its hashes.json entry unchecked (it is rewritten, never kept). Raises RuntimeError when
+    it answers otherwise or isn't of its form ("The retry list read back is checked")."""
+    status, body = get_retried(get, f'{site_url}/{site.RETRY_FILE}', MAX_RETRY_BYTES)
+    if status == 404:
+        return []
+    if status != 200:
+        raise RuntimeError(f'the live retry.json answered {status}')
+    try:
+        return site.validate_retry(json.loads(body))
+    except ValueError as e:
+        raise RuntimeError(f'the live retry.json is not valid: {e}')
+
+
 def read_back(jobs, dest, site_url=SITE_URL, get=http_get, workers=2):
     """Reads each (source path, site path, cell, quarter, layer, bytes) back from the live site's source
     path into dest at its site path, checked against its entry's size and the cell-file rules."""
@@ -205,8 +222,9 @@ MAX_JOBS_TXT = 4096
 MAX_CELL_JSON = 64 * 1024 * 1024
 
 
-def read_artifacts(artifacts_dir, covered, plan_jobs):
-    """{cell: (entry, {(quarter, layer): path})} for every cell this run built, each checked.
+def read_artifacts(artifacts_dir, covered, plan_jobs, failed=None):
+    """{cell: (entry, {(quarter, layer): path})} for every cell this run built, each checked. `failed`,
+    when given, gets each planned cell whose job's artifact arrived without a folder for it.
 
     `plan_jobs` is the plan job's own list, one string of cell ids per build job, each in `covered`. Artifact
     cells-<n> may exist only for a planned job n, and its jobs.txt must be that job's list exactly, so a
@@ -251,6 +269,8 @@ def read_artifacts(artifacts_dir, covered, plan_jobs):
         for cell in jobs:
             cdir = os.path.join(root, cell)
             if not os.path.lexists(cdir):
+                if failed is not None:
+                    failed.append(cell)
                 continue  # the cell failed; its previous files stay
             if os.path.islink(cdir) or not os.path.isdir(cdir):
                 raise RuntimeError(f'{label}: {cell} is not a folder')
@@ -393,7 +413,8 @@ def assemble(artifacts_dir, out_dir, plan_jobs, plan_had_manifest, areas=None, s
         if os.path.exists(d):
             raise RuntimeError(f'{d} already exists')
     coverage = site.site_coverage(areas)
-    built = read_artifacts(artifacts_dir, set(coverage), plan_jobs)
+    failed = []
+    built = read_artifacts(artifacts_dir, set(coverage), plan_jobs, failed=failed)
     keep = {}
     live = fetch_live(site_url, get, first_deploy, keep)
     if live is None and plan_had_manifest:
@@ -402,10 +423,13 @@ def assemble(artifacts_dir, out_dir, plan_jobs, plan_had_manifest, areas=None, s
     version = live['version'] if live else None
     if plan_manifest_version is not UNSET and plan_manifest_version != version:
         raise RuntimeError(f'the deploy read manifest version {version}, the plan job {plan_manifest_version}')
-    if not built and version != 1:
-        log('No cell was built this run: nothing to deploy.')
-        return _out(output, False)
     covered = set(coverage)
+    # the retry list: the live one's cells less those built now, plus those failed now; only covered cells
+    live_retry = fetch_retry(site_url, get) if live is not None else []
+    retry = sorted(({c for c in live_retry if c in covered} - set(built)) | set(failed), key=grid.compare_key)
+    if not built and version != 1 and (live is None and not retry or live is not None and retry == live_retry):
+        log('No cell was built this run, and the retry list is unchanged: nothing to deploy.')
+        return _out(output, False)
     cells = {c: e for c, e in (live['cells'] if live else {}).items() if c in covered}
     for cell, (entry, _p) in built.items():
         cells[cell] = site.manifest_entry(entry)
@@ -474,6 +498,8 @@ def assemble(artifacts_dir, out_dir, plan_jobs, plan_had_manifest, areas=None, s
     manifest = site.build_manifest(areas, tiles, sizes, overviews)
     with open(os.path.join(out_dir, 'manifest.json'), 'w') as fh:
         fh.write(json.dumps(manifest, indent=1) + '\n')
+    with open(os.path.join(out_dir, site.RETRY_FILE), 'wb') as fh:
+        fh.write(site.retry_bytes(retry))
     for name, text in (('404.html', site.NOT_FOUND_HTML), ('LICENSE.txt', site.license_text(cells))):
         with open(os.path.join(out_dir, name), 'w') as fh:
             fh.write(text)
@@ -491,7 +517,7 @@ def assemble(artifacts_dir, out_dir, plan_jobs, plan_had_manifest, areas=None, s
             json.dump(doc, fh, indent=1, sort_keys=True)
     with open(os.path.join(state_dir, '_headers'), 'w') as fh:
         fh.write(site.HEADERS)
-    log(f'Site assembled: {len(built)} cell(s) built this run, {len(files)} files'
+    log(f'Site assembled: {len(built)} cell(s) built this run, {len(retry)} listed to retry, {len(files)} files'
         + (' (moved onto the grid from version 1)' if version == 1 else '') + '.')
     return _out(output, True)
 
@@ -505,30 +531,34 @@ ROLL_BACK = 'roll back to the previous deployment in the Cloudflare dashboard if
 def verify_live(site_dir, site_url=SITE_URL, get=http_get, sleep=None, clock=None,
                 wait=LIVE_WAIT_SECONDS, interval=LIVE_READ_INTERVAL):
     """The check once deployed ("The deploy job checks the live site once deployed"): with no credential,
-    read the live manifest until it is the one in `site_dir` (at most `wait` seconds), then check it and
-    every tile index as the plan job does, the live hashes.json against the deployed one, and in each
-    tile one file of its first built cell that has one. Raises RuntimeError naming what failed."""
+    read the live manifest, hashes.json and retry.json until each is the one in `site_dir` (at most `wait`
+    seconds: a deploy changing only the retry list leaves the manifest as it was), then check the manifest
+    and every tile index as the plan job does, and in each tile one file of its first built cell that has
+    one. Raises RuntimeError naming what failed."""
     import time
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
-    with open(os.path.join(site_dir, 'manifest.json'), 'rb') as fh:
-        deployed = fh.read()
-    with open(os.path.join(site_dir, 'hashes.json'), 'rb') as fh:
-        deployed_hashes = fh.read()
+    waits = []
+    for name, limit in (('manifest.json', MAX_MANIFEST_BYTES), ('hashes.json', MAX_HASHES_BYTES),
+                        (site.RETRY_FILE, MAX_RETRY_BYTES)):
+        with open(os.path.join(site_dir, name), 'rb') as fh:
+            waits.append((name, limit, fh.read()))
     deadline = clock() + wait
     while True:
-        status, body = get_retried(get, f'{site_url}/manifest.json', MAX_MANIFEST_BYTES)
-        if status == 200 and body == deployed:
+        differs = None
+        for name, limit, deployed in waits:
+            status, body = get_retried(get, f'{site_url}/{name}', limit)
+            if status != 200 or body != deployed:
+                differs = name
+                break
+        if differs is None:
             break
         if clock() >= deadline:
-            raise RuntimeError(f'the live manifest.json is not the one deployed after {wait} s; {ROLL_BACK}')
+            raise RuntimeError(f'the live {differs} is not the one deployed after {wait} s; {ROLL_BACK}')
         sleep(interval)
     live = fetch_live(site_url, get)
     if live is None or live['version'] != 2:
         raise RuntimeError(f'the live manifest.json is not the version 2 one deployed; {ROLL_BACK}')
-    status, body = get_retried(get, f'{site_url}/hashes.json', MAX_HASHES_BYTES)
-    if status != 200 or body != deployed_hashes:
-        raise RuntimeError(f'the live hashes.json is not the one deployed; {ROLL_BACK}')
     checked = 0
     for t in live['tiles']:
         built = sorted((c for c in live['cells'] if grid.tile_of(c) == t), key=grid.parse_cell)

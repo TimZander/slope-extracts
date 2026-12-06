@@ -95,11 +95,13 @@ jobs:
         env:
           CELLS: ${{ matrix.cells }}
           INDEX: ${{ strategy.job-index }}
-        # CELLS is the plan's own output, cell ids split on spaces.
+        # CELLS is the plan's own output, cell ids split on spaces. Each cell is built in a process of its
+        # own, ended after 60 minutes; -u (here and in each cell's process) puts every line in the log as
+        # it is printed, so a cell that stops shows where.
         run: |
           export SLOPE_JAVA="$JAVA_HOME_17_X64/bin/java"
           read -r -a items <<< "$CELLS"
-          "$RUNNER_TEMP/venv/bin/python" -m slope_extracts.build_cell "${items[@]}" --out "$RUNNER_TEMP/out/cells-$INDEX"
+          "$RUNNER_TEMP/venv/bin/python" -u -m slope_extracts.build_cell "${items[@]}" --out "$RUNNER_TEMP/out/cells-$INDEX"
       # Uploaded even when a cell failed: the others' files are good, and the failed one keeps its
       # previous files. The job still ends red.
       - if: ${{ !cancelled() }}
