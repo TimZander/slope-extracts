@@ -7,7 +7,8 @@ Canada, and published as a static site at <https://slope.timzander.com>.
 - **What it builds:** `openspec/specs/slope-extract` (the spec), `docs/decisions/` (why).
 - **How:** `.github/workflows/build.yml` runs every 15 minutes, one run at a time, so runs follow one
   another (and by hand). It reads the live site past its CDN cache, and builds the covered cells
-  the site lacks or built with an older recipe, at most 48 per run, three per job:
+  the site lacks, built with an older recipe, or without its current compiled tile, at most 48 per run,
+  three per job:
   - `areas.json` lists named areas (Colorado, British Columbia, Wyoming, Utah, Idaho), each with its elevation `source`
     (`3dep` or `hrdem`) and one or more boxes; the coverage is every 0.25° cell a box
     overlaps, each cell built and stored once however many areas cover it.
@@ -21,6 +22,13 @@ Canada, and published as a static site at <https://slope.timzander.com>.
     gzip or 64 MiB of JSON) is split into its four 0.125° quarters, at
     `cells/<cell>/<quarter>/<layer>.json.gz`; a quarter's `t0-2m` still too large is left out (`bytes`
     0, tier `0` counted at 0).
+  - Each cell with polygons in `t0-3m` or `t1-4` also gets a compiled Garmin tile,
+    `cells/<cell>/tile.img`: those layers (a split cell's quarters merged) as a transparent, unlabelled
+    polygon map compiled by the vendored mkgmap r4923 (`tools/mkgmap/`, every jar's SHA-256 checked
+    before each compile; `slope_extracts/tile.py`) on the runner's Java. Its map number is `7`, the
+    row + 360 in three digits and the column + 720 in four. The entry's `tile` gives its `bytes` (0
+    for none: no polygons, or mkgmap rejected it, or it is over 20 MiB) and its `version`; the plan
+    builds a cell again when its tile is of another version.
   - The site is indexed by 2° tiles of 64 cells: `manifest.json` (version 2) lists each tile's counts,
     cell masks and index size, and the areas; `tiles/<tile>/index.json` holds its cells' entries and
     `tiles/<tile>/overview.json.gz` their tier 4, the app's zoomed-out view.

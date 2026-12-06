@@ -297,3 +297,13 @@ def test_the_repositorys_areas_are_the_owners():
     assert boxes['wyoming'] == [{'south': 41.01, 'west': -111.04, 'north': 44.99, 'east': -104.06}]
     assert {a['id']: a['source'] for a in areas}['idaho'] == '3dep'
     assert len(site.site_coverage(areas)) == 4322
+
+
+# Requirement: A cell with polygons has a compiled tile (the build job runs the vendored mkgmap on the
+# runner's own Java, checked before any cell is built; no setup-java action)
+def test_the_build_job_checks_java_before_building():
+    build = WORKFLOW.split('\n  build:\n', 1)[1].split('\n  deploy:\n', 1)[0]
+    assert build.index('name: Check Java') < build.index('name: Build the cells')
+    assert '"$JAVA_HOME_17_X64/bin/java" -version' in build
+    assert 'export SLOPE_JAVA="$JAVA_HOME_17_X64/bin/java"' in build
+    assert 'setup-java' not in WORKFLOW

@@ -2,7 +2,8 @@
 # project slope-extracts, https://slope.timzander.com). Spec: openspec/specs/slope-extract.
 #
 # Each run builds the cells of areas.json that the live site lacks, built with another recipe, or
-# built over 300 days ago; at most 48 per run, three per job. With nothing to build a run is the plan
+# built over 300 days ago, or that lack their compiled tile (tile.img, mkgmap); at most 48 per run,
+# three per job. With nothing to build a run is the plan
 # job alone.
 #
 # Security model (ADR 0003, ADR 0007, and the deploy-from-hashes ADRs):
@@ -85,12 +86,18 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes --only-binary=:all: --no-deps -r requirements.txt
           "$RUNNER_TEMP/venv/bin/python" -c "import rasterio; print('rasterio', rasterio.__version__, 'GDAL', rasterio.__gdal_version__)"
+      # Each cell's tile is compiled by the vendored mkgmap (tools/mkgmap/, its jars' hashes checked by
+      # slope_extracts/tile.py before every compile) on the runner image's Java 17. Checked here first, so a
+      # runner without it fails the job before any cell is built rather than every cell's tile.
+      - name: Check Java
+        run: '"$JAVA_HOME_17_X64/bin/java" -version'
       - name: Build the cells
         env:
           CELLS: ${{ matrix.cells }}
           INDEX: ${{ strategy.job-index }}
         # CELLS is the plan's own output, cell ids split on spaces.
         run: |
+          export SLOPE_JAVA="$JAVA_HOME_17_X64/bin/java"
           read -r -a items <<< "$CELLS"
           "$RUNNER_TEMP/venv/bin/python" -m slope_extracts.build_cell "${items[@]}" --out "$RUNNER_TEMP/out/cells-$INDEX"
       # Uploaded even when a cell failed: the others' files are good, and the failed one keeps its

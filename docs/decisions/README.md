@@ -46,3 +46,11 @@ one. A superseded record stays, with its status set to `superseded by NNNN`.
 | [0038](0038-b-bands-at-tier-0.md) | Tier 0 in seven "B" bands (27 to cliffs 60), recipe 2; the deploy check accepts both recipes during the rebuild | accepted |
 | [0039](0039-a-build-job-stops-asking-a-catalogue-that-failed-it.md) | A build job stops asking NRCan's catalogue once it has failed to answer | accepted |
 | [0040](0040-wyoming-utah-and-idaho-as-areas.md) | Wyoming, Utah and Idaho are areas after British Columbia; Idaho is its whole box, Utah reaches 42° N | accepted |
+| [0041](0041-vendor-mkgmap-pinned-and-checked.md) | Vendor mkgmap r4923 and its jars, pinned by SHA-256 and checked before every compile | accepted |
+| [0042](0042-tile-img-checked-by-structure.md) | `tile.img` is exempt from the same-bytes rule; it is checked by structure | accepted |
+| [0043](0043-no-hole-joining-in-tiles.md) | A tile writes one `Data` line per ring and lets mkgmap cut the holes | accepted |
+| [0044](0044-publish-tiles-on-merge.md) | Tiles are published as soon as the change merges; their use waits for the reader's watch test | accepted |
+| [0045](0045-the-compiled-tile-contract.md) | The compiled tile's contract: map number, `tile` entry, mkgmap options and Map Version | accepted |
+| [0046](0046-a-tile-version-drives-rebuilds.md) | A compiled-tile version drives rebuilds for tiles; cells with no polygon need none | accepted |
+| [0047](0047-a-tile-that-fails-is-left-out.md) | A tile mkgmap rejects or over 20 MiB is left out with a warning; a hang, a jar or Java fails the cell | accepted |
+| [0048](0048-how-prebuilt-cell-tiles-was-run.md) | How prebuilt-cell-tiles was run | accepted |

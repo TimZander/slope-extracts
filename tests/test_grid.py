@@ -79,7 +79,7 @@ def test_a_border_cell_is_stored_once(live, tmp_path):
     artifact(tmp_path, ['152_-437'])
     _c, out = run(tmp_path, live, areas=[COLORADO, utah])
     files = deployed(out)
-    assert {p for p in files if '152_-437' in p} == {f'cells/152_-437/{l}.json.gz' for l in site.LAYERS}
+    assert {p for p in files if '152_-437' in p} == {f'cells/152_-437/{l}.json.gz' for l in site.LAYERS} | {'cells/152_-437/tile.img'}
     tile = json.loads((out / 'tiles/19_-55/index.json').read_text())
     assert list(tile['cells']) == ['152_-437']
 
@@ -111,8 +111,8 @@ def test_a_tile_index_and_its_manifest_entry(live, tmp_path):
     assert (idx['format'], idx['version'], idx['tile']) == ('slope-tile', 1, '19_-54')
     assert idx['coverage'] == [c for c in grid.tile_cells('19_-54') if c in set(site.area_coverage(COLORADO))]
     assert list(idx['cells']) == [DILLON] and list(idx['quartered']) == ['152_-432']
-    assert set(idx['cells'][DILLON]) == {'recipe', 'built', 'sources', 'projects', 'layers'}
-    assert set(idx['quartered']['152_-432']) == {'recipe', 'built', 'sources', 'projects', 'quarters'}
+    assert set(idx['cells'][DILLON]) == {'recipe', 'built', 'sources', 'projects', 'layers', 'tile'}
+    assert set(idx['quartered']['152_-432']) == {'recipe', 'built', 'sources', 'projects', 'quarters', 'tile'}
     m = json.loads((out / 'manifest.json').read_text())
     t = m['tiles']['19_-54']
     assert list(t) == ['covered', 'built', 'coveredMask', 'builtMask', 'indexBytes', 'overview']
@@ -215,7 +215,7 @@ def test_the_overview_builds_to_the_same_bytes():
 # Requirement: A layer with no polygons has no file
 
 def test_a_flat_cells_layers_have_no_files(live, tmp_path):
-    artifact(tmp_path, [DILLON], empty=site.LAYERS)
+    artifact(tmp_path, [DILLON], empty=site.LAYERS, tile=None)
     _c, out = run(tmp_path, live)
     idx = json.loads((out / 'tiles/19_-54/index.json').read_text())
     assert idx['cells'][DILLON]['layers'] == {l: EMPTY for l in site.LAYERS}
@@ -341,7 +341,7 @@ def test_a_second_run_reads_back_only_the_t1_4_and_keeps_the_rest_by_hash(tmp_pa
     read = [p for p in live.requests if not p.startswith('tiles/') or p == 'tiles/19_-54/index.json']
     assert sorted(set(read) - {'manifest.json', 'hashes.json', 'tiles/19_-54/index.json'}) == [f'cells/{DILLON}/t1-4.json.gz']
     kept = json.loads((state_of(out) / 'kept.json').read_text())
-    assert set(kept) == {f'/cells/{DILLON}/t0-3m.json.gz', f'/cells/{DILLON}/t0-2m.json.gz'}
+    assert set(kept) == {f'/cells/{DILLON}/t0-3m.json.gz', f'/cells/{DILLON}/t0-2m.json.gz', f'/cells/{DILLON}/tile.img'}
     checks = json.loads((state_of(out) / 'checks.json').read_text())
     names = {c['name'] for c in checks['live']}
     assert 'manifest.json' in names and 'tiles/19_-54/index.json' in names
@@ -351,6 +351,11 @@ def test_a_second_run_reads_back_only_the_t1_4_and_keeps_the_rest_by_hash(tmp_pa
 
 # --- the plan ----------------------------------------------------------------------------------
 # Requirement: A run builds missing and stale cells, at most 48
+
+def tiled(e, version=1):
+    """An entry with its compiled tile, as a cell built since prebuilt-cell-tiles has it."""
+    return dict(e, tile={'bytes': 500, 'version': version})
+
 
 def live_with(cells):
     """A version 2 live view of {cell: entry}, as fetch_live gives it."""
@@ -363,7 +368,7 @@ def only(cells):
 
 def test_plan_builds_missing_and_stale_cells_only():
     third = '158_-423'
-    jobs = site.plan(only([DILLON, OTHER, third]), live_with({DILLON: entry(DILLON), OTHER: entry(OTHER, recipe=0)}), 1, 48, 3, today=TODAY)
+    jobs = site.plan(only([DILLON, OTHER, third]), live_with({DILLON: tiled(entry(DILLON)), OTHER: tiled(entry(OTHER, recipe=0))}), 1, 48, 3, today=TODAY)
     assert jobs == [[OTHER, third]]
 
 
@@ -378,8 +383,9 @@ def test_plan_rebuilds_a_whole_cell_left_out_but_not_a_flat_one():
     assert site.plan(only([DILLON, OTHER]), live_with({DILLON: left, OTHER: flat}), 1, 48, 3, today=TODAY) == [[DILLON]]
 
 
+# Requirement: A run builds missing and stale cells, at most 48 ("Nothing left")
 def test_plan_nothing_left_on_version_2():
-    assert site.plan(only([DILLON]), live_with({DILLON: entry(DILLON)}), 1, 48, 3, today=TODAY) == []
+    assert site.plan(only([DILLON]), live_with({DILLON: tiled(entry(DILLON))}), 1, 48, 3, today=TODAY) == []
 
 
 def test_main_plan_says_which_manifest_it_read(monkeypatch, capsys, tmp_path):
@@ -538,6 +544,9 @@ def test_plan_reads_a_version_1_sites_cells_as_built():
     live = v1_site([DILLON])
     got = fetch(live)
     assert got['version'] == 1
+    # not again for the move onto the grid, but for its compiled tile: it has polygons and no `tile`
+    assert site.plan(only([DILLON]), got, 1, 48, 3, today=TODAY) == [[DILLON]]
+    got['cells'][DILLON] = tiled(got['cells'][DILLON])
     assert site.plan(only([DILLON]), got, 1, 48, 3, today=TODAY) == []
 
 
@@ -546,12 +555,12 @@ def test_plan_doesnt_rebuild_a_split_cell_with_a_quarter_left_out():
     e = {k: v for k, v in entry(DILLON).items() if k != 'layers'}
     e['quarters'] = {q: {'layers': dict(entry(DILLON)['layers'])} for q in grid.quarters(DILLON)}
     e['quarters'][grid.quarters(DILLON)[0]]['layers']['t0-2m'] = dict(LEFT_OUT)
-    assert site.plan(only([DILLON]), live_with({DILLON: e}), 1, 48, 3, today=TODAY) == []
+    assert site.plan(only([DILLON]), live_with({DILLON: tiled(e)}), 1, 48, 3, today=TODAY) == []
 
 
 # Requirement: A run builds missing and stale cells ("The yearly refresh")
 def test_plan_rebuilds_a_cell_older_than_the_refresh():
-    old = live_with({DILLON: entry(DILLON, built='2025-11-01')})
+    old = live_with({DILLON: tiled(entry(DILLON, built='2025-11-01'))})
     assert site.plan(only([DILLON]), old, 1, 48, 3, today=datetime.date(2026, 11, 23)) == [[DILLON]]
     assert site.plan(only([DILLON]), old, 1, 48, 3, today=datetime.date(2026, 6, 1)) == []
 
@@ -689,7 +698,7 @@ def test_a_deployed_sites_hashes_list_exactly_its_files(live, tmp_path):
     assert r.returncode == 0, r.stderr
     files = json.loads((out / 'hashes.json').read_text())['files']
     assert sorted(files) == sorted([f'/cells/{DILLON}/t0-3m.json.gz', f'/cells/{DILLON}/t0-2m.json.gz',
-                                    f'/cells/{DILLON}/t1-4.json.gz', '/tiles/19_-54/index.json',
+                                    f'/cells/{DILLON}/t1-4.json.gz', f'/cells/{DILLON}/tile.img', '/tiles/19_-54/index.json',
                                     '/tiles/19_-54/overview.json.gz', '/manifest.json', '/404.html', '/LICENSE.txt'])
     assert all(publish.PAGES_HASH.fullmatch(h) for h in files.values())
 

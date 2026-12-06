@@ -8,6 +8,7 @@ slope-extracts) from a manifest of file hashes:
     tiles/<tile>/index.json             a 2-degree tile's covered cells and built cells' entries
     tiles/<tile>/overview.json.gz       its built cells' tier 4 (see overview.py)
     cells/<cell>/<layer>.json.gz        a whole cell's layer (see cellfile.py), unless left out or empty
+    cells/<cell>/tile.img               its compiled Garmin tile (see tile.py), when it has one
     cells/<cell>/<quarter>/<layer>.json.gz
                                         a split cell's quarter's layer
     hashes.json                         every other file's Pages hash, so a deploy needn't read it back
@@ -32,6 +33,12 @@ OPTIONAL_LAYER = 't0-2m'
 LEFT_OUT_TIERS = {'0': {'polygons': 0, 'points': 0}}
 EMPTY_TIERS = {}
 MAX_SITE_FILES = 19000
+# A cell's compiled tile, `cells/<cell>/tile.img`, listed in files_of as layer TILE (see tile.py).
+TILE_FILE = 'tile.img'
+TILE = 'tile'
+# The layers a compiled tile is made from: a cell with no polygon in them needs none.
+TILE_LAYERS = ('t0-3m', 't1-4')
+MAX_TILE_BYTES = 20 * 1024 * 1024
 ATTRIBUTION = ('Elevation: USGS 3D Elevation Program (3DEP), public domain; NRCan HRDEM, contains information '
                'licensed under the Open Government Licence – Canada')
 OGL_CANADA = 'https://open.canada.ca/en/open-government-licence-canada'
@@ -133,6 +140,11 @@ def cell_path(cell_id, layer):
     return f'cells/{cell_id}/{layer}.json.gz'
 
 
+def tile_path(cell_id):
+    """A cell's compiled tile (not a 2-degree index tile's files)."""
+    return f'cells/{cell_id}/{TILE_FILE}'
+
+
 def quarter_path(cell_id, quarter, layer):
     return f'cells/{cell_id}/{quarter}/{layer}.json.gz'
 
@@ -171,11 +183,37 @@ def has_polygons(layer_entry):
 
 def files_of(cell_id, entry):
     """[(site path, quarter or None, layer, bytes)] of a checked entry's files, left-out and empty layers
-    excluded: a split cell's by quarter (row then column order), then layer."""
+    excluded: a split cell's by quarter (row then column order), then layer; then its compiled tile,
+    layer TILE, when it has one."""
     if is_split(entry):
-        return [(quarter_path(cell_id, q, l), q, l, qe['layers'][l]['bytes'])
-                for q, qe in entry['quarters'].items() for l in present_layers(qe)]
-    return [(cell_path(cell_id, l), None, l, entry['layers'][l]['bytes']) for l in present_layers(entry)]
+        out = [(quarter_path(cell_id, q, l), q, l, qe['layers'][l]['bytes'])
+               for q, qe in entry['quarters'].items() for l in present_layers(qe)]
+    else:
+        out = [(cell_path(cell_id, l), None, l, entry['layers'][l]['bytes']) for l in present_layers(entry)]
+    if entry.get('tile', {}).get('bytes', 0) > 0:
+        out.append((tile_path(cell_id), None, TILE, entry['tile']['bytes']))
+    return out
+
+
+def file_path(cell_id, quarter, layer):
+    """The site path of a file files_of lists."""
+    if layer == TILE:
+        return tile_path(cell_id)
+    return cell_path(cell_id, layer) if quarter is None else quarter_path(cell_id, quarter, layer)
+
+
+def needs_tile(entry):
+    """Whether a cell's t0-3m or t1-4 (a split cell's in any quarter) counts a polygon."""
+    parts = entry['quarters'].values() if is_split(entry) else [entry]
+    return any(has_polygons(p['layers'][l]) for p in parts for l in TILE_LAYERS)
+
+
+def lacks_tile(entry, tile_version):
+    """A cell lacks its compiled tile until built with the current compiled-tile version; one whose
+    t0-3m and t1-4 count no polygon needs none, whatever its `tile`."""
+    if not needs_tile(entry):
+        return False
+    return 'tile' not in entry or entry['tile']['version'] != tile_version
 
 
 def v1_path(region_id, path):
@@ -186,13 +224,14 @@ def v1_path(region_id, path):
 
 # --- entries -------------------------------------------------------------------------------------
 
-def validate_entry(e, cell_id=None, key=None, split=None, strict=True):
+def validate_entry(e, cell_id=None, key=None, split=None, strict=True, require_tile=False):
     """A cell's entry as a build job wrote it (with `cell`), or as a tile index holds it.
 
     A whole cell's has `layers` and no `quarters`; a split cell's `quarters` (exactly its four, each
     exactly `layers`) and no `layers`. `key` is the cell the entry is for (default `cell_id`); `split`
     requires one form (None: either). `strict` refuses a layer with a file but no polygon (it must be
-    empty); a version 1 manifest's entries are read with strict=False, as the old pipeline wrote them."""
+    empty); a version 1 manifest's entries are read with strict=False, as the old pipeline wrote them.
+    `tile` is optional (a cell built before tiles) unless `require_tile` (a build job's entry)."""
     if not _is_obj(e):
         raise ValueError('an entry is not an object')
     if cell_id is not None and e.get('cell') != cell_id:
@@ -214,6 +253,13 @@ def validate_entry(e, cell_id=None, key=None, split=None, strict=True):
         raise ValueError('sources must be the lidar, dem10m and none fractions')
     if not isinstance(e.get('projects'), list) or not all(isinstance(p, str) and PROJECT_ID.fullmatch(p) for p in e['projects']):
         raise ValueError('projects must be a list of lidar project ids (1 to 100 letters, digits, _ and -)')
+    if 'tile' in e:
+        t = e['tile']
+        if (not _is_obj(t) or set(t) != {'bytes', 'version'} or not _is_int(t['bytes'])
+                or type(t['version']) is not int or t['version'] < 1 or t['bytes'] > MAX_TILE_BYTES):
+            raise ValueError('tile must be exactly bytes (its size, 0 for none) and version (a positive integer)')
+    elif require_tile:
+        raise ValueError("a build job's entry must give its tile")
     has_layers, has_quarters = 'layers' in e, 'quarters' in e
     if has_layers == has_quarters:
         raise ValueError('an entry must have exactly one of layers (a whole cell) and quarters (a split cell)')
@@ -270,6 +316,8 @@ def manifest_entry(e):
         out['quarters'] = {q: {'layers': _layers_copy(qe['layers'])} for q, qe in e['quarters'].items()}
     else:
         out['layers'] = _layers_copy(e['layers'])
+    if 'tile' in e:
+        out['tile'] = {'bytes': e['tile']['bytes'], 'version': e['tile']['version']}
     return out
 
 
@@ -441,24 +489,29 @@ def validate_tile_index(doc, tile, tile_entry):
 
 # --- the plan ------------------------------------------------------------------------------------
 
-def plan(areas, live, current_recipe, max_cells, per_job, today=None, refresh_days=None):
+def plan(areas, live, current_recipe, max_cells, per_job, today=None, refresh_days=None, tile_version=None):
     """The cells this run builds, as job chunks of plain cell ids: [[cell, ...], ...].
 
     `live` is fetch_live's view of the live site (None: no site yet). A covered cell is built when the
     live site lacks it, built it with another recipe or more than `refresh_days` ago (the yearly refresh),
     or lists it whole with t0-2m left out (not empty: a split cell's left-out quarter, or an empty layer,
-    would only build the same again). At most `max_cells` per run, in the areas' order, each cell once.
+    would only build the same again), or lacks its compiled tile (`tile_version`, default the current
+    one). At most `max_cells` per run, in the areas' order, each cell once.
     """
     import datetime
     today = today or datetime.date.today()
     refresh_days = REFRESH_DAYS if refresh_days is None else refresh_days
+    if tile_version is None:
+        from . import tile
+        tile_version = tile.TILE_VERSION
     prev = (live or {}).get('cells', {})
     todo = []
     for c in site_coverage(areas):
         e = prev.get(c)
         if (e is None or e.get('recipe') != current_recipe
                 or (today - datetime.date.fromisoformat(e['built'])).days > refresh_days
-                or (not is_split(e) and left_out(e['layers'][OPTIONAL_LAYER]))):
+                or (not is_split(e) and left_out(e['layers'][OPTIONAL_LAYER]))
+                or lacks_tile(e, tile_version)):
             todo.append(c)
     todo = todo[:max_cells]
     return [todo[i:i + per_job] for i in range(0, len(todo), per_job)]
@@ -539,7 +592,7 @@ def main_plan(argv=None):
     $GITHUB_OUTPUT. Reads the live site (public: no credential), with the first-deploy switch."""
     import argparse
     import sys
-    from . import publish, recipe
+    from . import publish, recipe, tile
     ap = argparse.ArgumentParser()
     ap.parse_args(argv)
     try:
@@ -548,7 +601,7 @@ def main_plan(argv=None):
     except (ValueError, RuntimeError, OSError, json.JSONDecodeError) as e:
         print(f'::error::{publish.safe(str(e))}', file=sys.stderr)
         return 1
-    chunks = plan(areas, live, recipe.RECIPE, MAX_CELLS_PER_RUN, CELLS_PER_JOB)
+    chunks = plan(areas, live, recipe.RECIPE, MAX_CELLS_PER_RUN, CELLS_PER_JOB, tile_version=tile.TILE_VERSION)
     jobs = [' '.join(chunk) for chunk in chunks]
     print(f'jobs={json.dumps(jobs)}')
     print(f'count={sum(len(c) for c in chunks)}')

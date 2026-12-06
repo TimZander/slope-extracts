@@ -19,6 +19,8 @@ NEIGHBOUR = '158_-426'  # beside DILLON, in its tile 19_-54
 LEFT_OUT = {'bytes': 0, 'tiers': {'0': {'polygons': 0, 'points': 0}}}
 EMPTY = {'bytes': 0, 'tiers': {}}
 URL = 'https://slope.test'
+# A stand-in compiled tile: what the deploy job checks of one (DSKIMG at 0x10), not a real map.
+FAKE_TILE = bytes(16) + b'DSKIMG\x00' + bytes(512 - 23)
 
 
 def fake_hash(data, name):
@@ -96,15 +98,24 @@ def write_layers(cdir, cell, empty=(), left_out=(), t4=1, tag=0, quarter=None):
     return layers
 
 
-def fake_cell(root, cell, **kw):
+def write_tile(cdir, tile):
+    """The entry's `tile` for a build job's cell: `tile` the bytes of its tile.img (None: no tile)."""
+    if tile is None:
+        return {'bytes': 0, 'version': 1}
+    (cdir / 'tile.img').write_bytes(tile)
+    return {'bytes': len(tile), 'version': 1}
+
+
+def fake_cell(root, cell, tile=FAKE_TILE, **kw):
     cdir = root / cell
     cdir.mkdir(parents=True)
     e = dict(entry(cell), layers=write_layers(cdir, cell, **kw))
+    e['tile'] = write_tile(cdir, tile)
     (cdir / 'entry.json').write_text(json.dumps(e))
     return cdir
 
 
-def fake_split_cell(root, cell, t4=None, empty=None):
+def fake_split_cell(root, cell, t4=None, empty=None, tile=FAKE_TILE):
     cdir = root / cell
     cdir.mkdir(parents=True)
     quarters = {}
@@ -114,6 +125,7 @@ def fake_split_cell(root, cell, t4=None, empty=None):
                                               empty=(empty or {}).get(q, ()))}
     e = {k: v for k, v in entry(cell).items() if k != 'layers'}
     e['quarters'] = quarters
+    e['tile'] = write_tile(cdir, tile)
     (cdir / 'entry.json').write_text(json.dumps(e))
     return cdir
 

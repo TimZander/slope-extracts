@@ -262,7 +262,7 @@ def read_artifacts(artifacts_dir, covered, plan_jobs):
                 raise RuntimeError(f'{label}: {cell}/entry.json is over the {MAX_FILE_BYTES}-byte limit')
             try:
                 with open(ep) as fh:
-                    entry = site.validate_entry(json.load(fh), cell)
+                    entry = site.validate_entry(json.load(fh), cell, require_tile=True)
             except (ValueError, json.JSONDecodeError) as e:
                 raise RuntimeError(f'{label}: {cell}/entry.json is not valid: {e!r}')
             if site.is_split(entry):
@@ -272,6 +272,9 @@ def read_artifacts(artifacts_dir, covered, plan_jobs):
             else:
                 folders = {None: (cdir, site.present_layers(entry))}
                 want = {'entry.json', *(f'{l}.json.gz' for l in folders[None][1])}
+            has_tile = entry['tile']['bytes'] > 0
+            if has_tile:
+                want.add(site.TILE_FILE)
             have = set(os.listdir(cdir))
             if have != want:
                 raise RuntimeError(f'{label}: {cell} holds {sorted(have)!r}, not exactly {sorted(want)}')
@@ -296,6 +299,17 @@ def read_artifacts(artifacts_dir, covered, plan_jobs):
                     if sizes[l]['bytes'] != os.path.getsize(p):
                         raise RuntimeError(f'{label}: {where}/{l} size differs from its entry')
                     paths[(q, l)] = p
+            if has_tile:
+                # "A tile passes the deploy job's checks only as an IMG of its entry's size"
+                p = os.path.join(cdir, site.TILE_FILE)
+                if not _regular(p):
+                    raise RuntimeError(f'{label}: {cell}/{site.TILE_FILE} is not a regular file')
+                if os.path.getsize(p) > MAX_FILE_BYTES:
+                    raise RuntimeError(f'{label}: {cell}/{site.TILE_FILE} is over the {MAX_FILE_BYTES}-byte limit')
+                if os.path.getsize(p) != entry['tile']['bytes']:
+                    raise RuntimeError(f'{label}: {cell}/{site.TILE_FILE} size differs from its entry')
+                check_cell_file(p, cell, site.TILE)
+                paths[(None, site.TILE)] = p
             out[cell] = (entry, paths)
     return out
 
@@ -309,8 +323,22 @@ def check_cell_file(path, cell, layer, max_json=MAX_CELL_JSON, quarter=None):
     check_cell_bytes(data, cell, layer, max_json, quarter)
 
 
+def check_tile_bytes(data, cell):
+    """A compiled tile is checked by structure, not form (mkgmap writes the time into it): a Garmin IMG,
+    `DSKIMG` at offset 0x10, of at most MAX_FILE_BYTES. Its size against its entry is the caller's."""
+    if len(data) > MAX_FILE_BYTES:
+        raise RuntimeError(f'{cell}/{site.TILE_FILE} is over the {MAX_FILE_BYTES}-byte limit')
+    if data[0x10:0x16] != b'DSKIMG':
+        raise RuntimeError(f'{cell}/{site.TILE_FILE} is not a Garmin IMG (no DSKIMG at offset 0x10)')
+
+
 def check_cell_bytes(data, cell, layer, max_json=MAX_CELL_JSON, quarter=None):
-    """check_cell_file on a file's bytes (the upload step's re-reads, through deploy/check_cell.py)."""
+    """check_cell_file on a file's bytes (the upload step's re-reads, through deploy/check_cell.py). A
+    compiled tile (layer site.TILE, never a quarter's) is checked by check_tile_bytes instead."""
+    if layer == site.TILE:
+        if quarter is not None:
+            raise RuntimeError(f'{cell}/{quarter}: a quarter has no compiled tile')
+        return check_tile_bytes(data, cell)
     import io
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
@@ -422,7 +450,7 @@ def assemble(artifacts_dir, out_dir, plan_jobs, plan_had_manifest, areas=None, s
         log(f'{len(fetched)} file(s) read back from the live site; {len(kept)} kept by their hash')
     for cell, (_e, paths) in built.items():
         for (q, l), p in paths.items():
-            dst = os.path.join(out_dir, site.cell_path(cell, l) if q is None else site.quarter_path(cell, q, l))
+            dst = os.path.join(out_dir, site.file_path(cell, q, l))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(p, dst)
     # Each tile's overview from the checked t1-4 files now in out_dir; a live overview is never read back.

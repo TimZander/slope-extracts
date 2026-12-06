@@ -95,7 +95,7 @@ def test_build_cell_end_to_end(mini_cell, cone_dem, tmp_path):
     out = tmp_path / 'out'
     entry = build_cell.build(mini_cell, str(out), [cone_dem], log=lambda *_: None)
     cdir = out / mini_cell
-    assert sorted(p.name for p in cdir.iterdir()) == ['entry.json', 't0-2m.json.gz', 't0-3m.json.gz', 't1-4.json.gz']
+    assert sorted(p.name for p in cdir.iterdir()) == ['entry.json', 't0-2m.json.gz', 't0-3m.json.gz', 't1-4.json.gz', 'tile.img']
     assert entry['sources']['lidar'] > 0.99
     t03 = cellfile.loads((cdir / 't0-3m.json.gz').read_bytes())
     t02 = cellfile.loads((cdir / 't0-2m.json.gz').read_bytes())
@@ -194,7 +194,7 @@ def test_build_a_2m_layer_too_large_splits_the_cell(mini_cell, cone_dem, tmp_pat
     logged = []
     entry = build_cell.build(mini_cell, str(tmp_path), [cone_dem], log=logged.append)
     cdir = tmp_path / mini_cell
-    assert sorted(p.name for p in cdir.iterdir()) == sorted(['entry.json'] + QUARTERS)
+    assert sorted(p.name for p in cdir.iterdir()) == sorted(['entry.json', 'tile.img'] + QUARTERS)
     for q in QUARTERS:
         assert sorted(p.name for p in (cdir / q).iterdir()) == ['t0-2m.json.gz', 't0-3m.json.gz', 't1-4.json.gz']
         for layer in ('t0-3m', 't0-2m', 't1-4'):
@@ -338,7 +338,7 @@ def test_a_split_cell_passes_the_deploy_checks(mini_cell, cone_dem, tmp_path, mo
     assert build_cell.main([mini_cell, '--out', str(out), '--dem', cone_dem]) == 0
     built = publish.read_artifacts(str(tmp_path / 'artifacts'), {mini_cell}, [mini_cell])
     entry, paths = built[mini_cell]
-    assert list(entry['quarters']) == QUARTERS and len(paths) == 12
+    assert list(entry['quarters']) == QUARTERS and len(paths) == 13  # twelve layer files and the tile
 
 
 def test_build_limits_are_the_deploy_limits():

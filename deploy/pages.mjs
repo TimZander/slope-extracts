@@ -33,7 +33,7 @@ const HASH = /^[0-9a-f]{32}$/
 // where a kept file is read back from when it moved (the first run on the grid: its version 1 path)
 const CELL_FILE = /^\/[a-z0-9]+(?:-[a-z0-9]+)*\/-?\d+_-?\d+(?:\/-?\d+_-?\d+)?\/(?:t0-3m|t0-2m|t1-4)\.json\.gz$/
 // wrangler's content types (mime 3) for the files this site holds
-const TYPES = { gz: 'application/gzip', json: 'application/json', html: 'text/html', txt: 'text/plain' }
+const TYPES = { gz: 'application/gzip', json: 'application/json', html: 'text/html', txt: 'text/plain', img: 'application/octet-stream' }
 
 /** The Pages hash: the first 32 hex digits of BLAKE3 over the base64 text and the extension. */
 export function pagesHash (bytes, name) {
