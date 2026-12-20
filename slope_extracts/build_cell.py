@@ -8,8 +8,10 @@ would be over the deploy job's limits, the cell is split instead: <dir>/<cell>/<
 for its four 0.125-degree quarters, each the cell's polygons clipped to the quarter. A quarter's t0-2m
 still over a limit is left out (no file; its entry is LEFT_OUT); a quarter's other layer over one fails
 the cell, and a failed cell leaves no folder. With --dem, the given
-files are the only elevation source (tests and local runs); without it the cell reads USGS 3DEP
-lidar found through the TNM Access API, and the ~10 m DEM where lidar has a gap.
+files are the only elevation source (tests and local runs); without it the cell reads its area's source
+(sources.py): USGS 3DEP lidar and the ~10 m DEM where lidar has a gap, or NRCan's HRDEM lidar and
+MRDEM-30 where lidar has a gap. An hrdem cell with no lidar pixel leaves out its t0-2m (LEFT_OUT, no file):
+from 30 m elevation its 2 m bands would only repeat t0-3m's.
 
 A cell is built from its id alone, with no region, so the same entry point can build a cell asked for
 on demand later.
@@ -27,6 +29,7 @@ import tempfile
 import time
 
 from rasterio import Affine
+from rasterio.enums import Resampling
 from rasterio.warp import transform_bounds
 
 from . import cellfile, classes, dem, grid, publish, recipe, site, sources, tile
@@ -59,15 +62,15 @@ def build(cell_id, out_dir, dem_paths=None, log=print, today=None, source='3dep'
         crs, ft, width, height = dem.utm_frame(cell_id, 2.0)
         lb = transform_bounds(crs, 'EPSG:4326', ft.c, ft.f - height * 2.0, ft.c + width * 2.0, ft.f)
         if source == 'hrdem':
-            # NRCan's lidar only, no fill ("Elevation in an hrdem area comes from NRCan lidar only"); the
-            # mosaic search must answer before no project can mean no lidar.
+            # NRCan's lidar, then MRDEM-30 where it has a gap. The mosaic search must answer, and with no
+            # project the Vancouver probe too, before a cell is built without lidar; then no mosaic tile is read.
             lidar = sources.hrdem_tiles(lb[1], lb[0], lb[3], lb[2])
             projects = sources.hrdem_projects(lb[1], lb[0], lb[3], lb[2])
-            fallback = []
             if not projects:
                 sources.hrdem_probe()
-                log(f'{cell_id}: no NRCan lidar project meets the frame: built empty, nothing read')
-                return _write_empty(cell_id, out_dir, today)
+                log(f'{cell_id}: no NRCan lidar project meets the frame: built from MRDEM-30 alone')
+                lidar = []
+            fallback = [sources.MRDEM_DTM]
         else:
             tiles = sources.lidar_tiles(lb[1], lb[0], lb[3], lb[2])
             lidar = [t['url'] for t in tiles]
@@ -75,13 +78,23 @@ def build(cell_id, out_dir, dem_paths=None, log=print, today=None, source='3dep'
             fallback = sources.dem10m_tiles(lb[1], lb[0], lb[3], lb[2])
         log(f'{cell_id}: {len(lidar)} lidar tile(s) from {", ".join(projects) or "no project"}')
 
-    exists = None if dem_paths else _http_exists
-    z2, t2, crs, fractions = dem.elevation_2m(cell_id, lidar, fallback, exists=exists)
-    log(f'{cell_id}: 2 m mosaic {z2.shape}, lidar {fractions["lidar"]:.1%}, 10 m {fractions["dem10m"]:.1%}, '
-        f'none {fractions["none"]:.1%}')
+    if source == 'hrdem':
+        # MRDEM-30 is read whatever answers: one that can't be read fails the cell rather than leave its gaps empty
+        z2, t2, crs, fr, n_lidar = dem.elevation_2m(
+            cell_id, lidar, fallback, exists=None, fill_resampling=Resampling.cubic,
+            fill_env={'GDAL_HTTP_TIMEOUT': str(sources.MRDEM_TIMEOUT_S)})
+        fractions = {'lidar': fr['lidar'], 'dem10m': 0, 'dem30m': fr['fill'], 'none': fr['none']}
+    else:
+        exists = None if dem_paths else _http_exists
+        z2, t2, crs, fr, n_lidar = dem.elevation_2m(cell_id, lidar, fallback, exists=exists)
+        fractions = {'lidar': fr['lidar'], 'dem10m': fr['fill'], 'none': fr['none']}
+    log(f'{cell_id}: 2 m mosaic {z2.shape}, lidar {fr["lidar"]:.1%}, {"MRDEM-30" if source == "hrdem" else "10 m"} '
+        f'{fr["fill"]:.1%}, none {fr["none"]:.1%}')
+    # "An hrdem cell with no lidar leaves out its 2 m layer"
+    skip_2m = source == 'hrdem' and n_lidar == 0
 
     cliffs = _layer_bands(z2, t2, crs, cell_id, recipe.TIER0_CLIFFS)
-    bands2 = _layer_bands(z2, t2, crs, cell_id, recipe.TIER0_BANDS_2M)
+    bands2 = None if skip_2m else _layer_bands(z2, t2, crs, cell_id, recipe.TIER0_BANDS_2M)
     tier1_cliffs = _layer_bands(z2, t2, crs, cell_id, recipe.LOW_TIERS[0]['cliffs'])
     z3, t3 = dem.resample(z2, t2, crs, 3.0)
     del z2
@@ -100,13 +113,13 @@ def build(cell_id, out_dir, dem_paths=None, log=print, today=None, source='3dep'
 
     tiers = {
         't0-3m': {0: {**bands3, **cliffs}},
-        't0-2m': {0: {**bands2, **cliffs}},
+        't0-2m': None if skip_2m else {0: {**bands2, **cliffs}},
         't1-4': low,
     }
     cell_dir = os.path.join(out_dir, cell_id)
     os.makedirs(cell_dir, exist_ok=True)
     try:
-        encoded = {name: _encode(cellfile.build(cell_id, name, t)) for name, t in tiers.items()}
+        encoded = {name: _encode(cellfile.build(cell_id, name, t)) for name, t in tiers.items() if t is not None}
         over = {name: e[2] for name, e in encoded.items() if e[2]}
         if over:
             del encoded  # nothing whole-cell reaches the disk
@@ -114,12 +127,12 @@ def build(cell_id, out_dir, dem_paths=None, log=print, today=None, source='3dep'
                 '; '.join(f'{n} is {" and ".join(o)}' for n, o in over.items()))
             body = {'quarters': _write_quarters(cell_id, cell_dir, tiers, log)}
         else:
-            body = {'layers': _write_whole(cell_dir, encoded)}
+            body = {'layers': _write_whole(cell_dir, encoded, skip_2m)}
             del encoded
         built = (today or datetime.date.today()).isoformat()
         entry = {
             'cell': cell_id,
-            'recipe': recipe.RECIPE,
+            'recipe': recipe.current(source),
             'built': built,
             'sources': fractions,
             'projects': projects,
@@ -170,9 +183,14 @@ def _empty(stats):
     return not any(t['polygons'] for t in stats.values())
 
 
-def _write_whole(cell_dir, encoded):
+def _write_whole(cell_dir, encoded, skip_2m=False):
+    """Each layer's file, {layer: entry}, in recipe.LAYERS order; with skip_2m, t0-2m left out where
+    t0-3m holds a polygon, else empty."""
     layers = {}
-    for name, (raw, data, _over) in encoded.items():
+    for name in recipe.LAYERS:
+        if name not in encoded:  # t0-2m with skip_2m: decided once t0-3m is known
+            continue
+        raw, data, _over = encoded[name]
         stats = cellfile.stats(json.loads(raw))
         if _empty(stats):
             layers[name] = copy.deepcopy(EMPTY)
@@ -180,7 +198,9 @@ def _write_whole(cell_dir, encoded):
         with open(os.path.join(cell_dir, f'{name}.json.gz'), 'wb') as fh:
             fh.write(data)
         layers[name] = {'bytes': len(data), 'tiers': stats}
-    return layers
+    if skip_2m:
+        layers[OPTIONAL_LAYER] = copy.deepcopy(LEFT_OUT if layers['t0-3m']['bytes'] else EMPTY)
+    return {name: layers[name] for name in recipe.LAYERS}
 
 
 def _write_quarters(cell_id, cell_dir, tiers, log):
@@ -190,6 +210,8 @@ def _write_quarters(cell_id, cell_dir, tiers, log):
     for q in qs:
         os.makedirs(os.path.join(cell_dir, q))
     for name in recipe.LAYERS:
+        if tiers[name] is None:  # t0-2m of an hrdem cell with no lidar: after t0-3m, below
+            continue
         cut = {t: classes.clip_to_quarters(cell_id, by_class) for t, by_class in tiers[name].items()}
         for q in qs:
             doc = cellfile.build(cell_id, name, {t: c[q] for t, c in cut.items()}, quarter=q)
@@ -209,25 +231,12 @@ def _write_quarters(cell_id, cell_dir, tiers, log):
                 fh.write(data)
             out[q]['layers'][name] = {'bytes': len(data), 'tiers': stats}
         del cut
+    if tiers[OPTIONAL_LAYER] is None:
+        for q in qs:
+            ls = out[q]['layers']
+            ls[OPTIONAL_LAYER] = copy.deepcopy(LEFT_OUT if ls['t0-3m']['bytes'] else EMPTY)
+            out[q]['layers'] = {name: ls[name] for name in recipe.LAYERS}
     return out
-
-
-def _write_empty(cell_id, out_dir, today=None):
-    """An hrdem cell no lidar project meets: every layer empty, so its folder holds only entry.json."""
-    cell_dir = os.path.join(out_dir, cell_id)
-    os.makedirs(cell_dir, exist_ok=True)
-    entry = {
-        'cell': cell_id,
-        'recipe': recipe.RECIPE,
-        'built': (today or datetime.date.today()).isoformat(),
-        'sources': {'lidar': 0, 'dem10m': 0, 'none': 1},
-        'projects': [],
-        'layers': {name: copy.deepcopy(EMPTY) for name in recipe.LAYERS},
-        'tile': {'bytes': 0, 'version': tile.TILE_VERSION},
-    }
-    with open(os.path.join(cell_dir, 'entry.json'), 'w') as fh:
-        json.dump(entry, fh, indent=1)
-    return entry
 
 
 def _http_exists(url):

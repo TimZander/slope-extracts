@@ -65,25 +65,30 @@ def _mosaic(paths, crs, transform, width, height, resampling):
     return z
 
 
-def elevation_2m(cell_id, lidar_paths, dem10m_paths, exists=None):
-    """The 2 m mosaic: lidar where any covers, else the ~10 m DEM (bilinear), else NaN.
+def elevation_2m(cell_id, lidar_paths, fill_paths, exists=None, fill_resampling=Resampling.bilinear, fill_env=None):
+    """The 2 m mosaic: lidar where any covers, else the fill (the US 10 m DEM, bilinear; BC's MRDEM-30,
+    cubic), else NaN. `exists` drops fill paths that fail it (None: read them all, so one that can't be
+    read fails the cell); `fill_env` holds GDAL options for the fill's read only.
 
-    Returns (z, transform, crs, fractions) with fractions of the buffered frame from each source.
+    Returns (z, transform, crs, fractions, lidar_pixels): fractions of the buffered frame from `lidar`, the
+    `fill` and `none`, rounded; lidar_pixels the exact count, so no lidar at all can be told from a little.
     """
     crs, transform, width, height = utm_frame(cell_id, 2.0)
     with rasterio.Env(**GDAL_ENV):
         z = _mosaic(lidar_paths, crs, transform, width, height, Resampling.average)
         lidar = ~np.isnan(z)
         if not lidar.all():
-            present = [p for p in dem10m_paths if exists is None or exists(p)]
-            fill = _mosaic(present, crs, transform, width, height, Resampling.bilinear)
+            present = [p for p in fill_paths if exists is None or exists(p)]
+            with rasterio.Env(**(fill_env or {})):
+                fill = _mosaic(present, crs, transform, width, height, fill_resampling)
             z = np.where(lidar, z, fill)
     filled = ~np.isnan(z)
     n = z.size
-    fractions = dict(lidar=round(float(lidar.sum()) / n, 4),
-                     dem10m=round(float((filled & ~lidar).sum()) / n, 4),
+    n_lidar = int(lidar.sum())
+    fractions = dict(lidar=round(n_lidar / n, 4),
+                     fill=round(float((filled & ~lidar).sum()) / n, 4),
                      none=round(float((~filled).sum()) / n, 4))
-    return z, transform, crs, fractions
+    return z, transform, crs, fractions, n_lidar
 
 
 def resample(z, transform, crs, res):

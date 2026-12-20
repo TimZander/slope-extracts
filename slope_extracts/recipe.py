@@ -12,9 +12,21 @@ in the same tier, or none. So tier 0's "35" is 35-45 and "50" is 50+ (cliffs "60
 
 Sieve and minimum area are in pixels and square metres; simplify tolerance in metres. Changing any
 number here changes the cells: bump RECIPE so the next run rebuilds every cell.
+
+A source whose cells change on their own (a change to where its elevation comes from) raises its own
+number in SOURCE_RECIPE instead, so only its cells rebuild ("Each elevation source has its current
+recipe"). A source's current recipe is the greater of the two, so a later bump of RECIPE must go above
+every SOURCE_RECIPE number to rebuild that source too.
 """
 
 RECIPE = 2
+# hrdem 3: BC's lidar gaps filled from NRCan's MRDEM-30 (bc-mrdem-fill).
+SOURCE_RECIPE = {'hrdem': 3}
+
+
+def current(source):
+    """The recipe a cell of `source` is built with now: the greater of RECIPE and the source's own."""
+    return max(RECIPE, SOURCE_RECIPE.get(source, RECIPE))
 
 # Bands from DEM pixels of `res` metres. Tier 0 values scale with the pixel (sieve 10 px, simplify
 # 0.9 px, minimum area 2 px^2), as in the 1/2/3 m Buffalo comparison. Tier 0's seven classes are the

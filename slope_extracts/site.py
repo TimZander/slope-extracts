@@ -40,8 +40,8 @@ TILE = 'tile'
 # The layers a compiled tile is made from: a cell with no polygon in them needs none.
 TILE_LAYERS = ('t0-3m', 't1-4')
 MAX_TILE_BYTES = 20 * 1024 * 1024
-ATTRIBUTION = ('Elevation: USGS 3D Elevation Program (3DEP), public domain; NRCan HRDEM, contains information '
-               'licensed under the Open Government Licence – Canada')
+ATTRIBUTION = ('Elevation: USGS 3D Elevation Program (3DEP), public domain; NRCan HRDEM and MRDEM, contains '
+               'information licensed under the Open Government Licence – Canada')
 OGL_CANADA = 'https://open.canada.ca/en/open-government-licence-canada'
 REPOSITORY_URL = 'https://github.com/TimZander/slope-extracts'
 BOUND_KEYS = ('south', 'west', 'north', 'east')
@@ -52,6 +52,10 @@ PROJECT_ID = re.compile(r'[A-Za-z0-9_-]{1,100}')
 DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 MASK = re.compile(r'^[0-9a-f]{16}$')
 TILE_ENTRY_KEYS = ('covered', 'built', 'coveredMask', 'builtMask', 'indexBytes')
+# An entry's sources: the three fractions, and on an hrdem cell built with MRDEM-30 the fourth, in this
+# order ("An entry's sources are lidar, dem10m and none, and dem30m on an hrdem cell").
+SOURCE_KEYS = ('lidar', 'dem10m', 'none')
+SOURCE_KEYS_30M = ('lidar', 'dem10m', 'dem30m', 'none')
 
 
 def _is_obj(v):
@@ -250,8 +254,9 @@ def validate_entry(e, cell_id=None, key=None, split=None, strict=True, require_t
     if built > datetime.date.today() + datetime.timedelta(days=1):
         raise ValueError('built is in the future')
     src = e.get('sources')
-    if not _is_obj(src) or set(src) != {'lidar', 'dem10m', 'none'} or not all(type(v) in (int, float) and 0 <= v <= 1 for v in src.values()):
-        raise ValueError('sources must be the lidar, dem10m and none fractions')
+    if (not _is_obj(src) or set(src) not in (set(SOURCE_KEYS), set(SOURCE_KEYS_30M))
+            or not all(type(v) in (int, float) and 0 <= v <= 1 for v in src.values())):
+        raise ValueError('sources must be the lidar, dem10m and none fractions, and optionally dem30m')
     if not isinstance(e.get('projects'), list) or not all(isinstance(p, str) and PROJECT_ID.fullmatch(p) for p in e['projects']):
         raise ValueError('projects must be a list of lidar project ids (1 to 100 letters, digits, _ and -)')
     if 'tile' in e:
@@ -310,7 +315,7 @@ def manifest_entry(e):
     """A checked entry, rebuilt field by field so no unchecked key reaches a tile index."""
     out = {
         'recipe': e['recipe'], 'built': e['built'],
-        'sources': {k: e['sources'][k] for k in ('lidar', 'dem10m', 'none')},
+        'sources': {k: e['sources'][k] for k in (SOURCE_KEYS_30M if 'dem30m' in e['sources'] else SOURCE_KEYS)},
         'projects': list(e['projects']),
     }
     if is_split(e):
@@ -493,10 +498,12 @@ def validate_tile_index(doc, tile, tile_entry):
 def plan(areas, live, current_recipe, max_cells, per_job, today=None, refresh_days=None, tile_version=None, retry=()):
     """The cells this run builds, as job chunks of plain cell ids: [[cell, ...], ...].
 
-    `live` is fetch_live's view of the live site (None: no site yet). A covered cell is built when the
-    live site lacks it, built it with another recipe or more than `refresh_days` ago (the yearly refresh),
-    or lists it whole with t0-2m left out (not empty: a split cell's left-out quarter, or an empty layer,
-    would only build the same again), or lacks its compiled tile (`tile_version`, default the current
+    `live` is fetch_live's view of the live site (None: no site yet). `current_recipe` is a recipe number,
+    or a function of a source giving its current recipe (recipe.current). A covered cell is built when the
+    live site lacks it, built it with another recipe than its source's or more than `refresh_days` ago (the
+    yearly refresh), or lists it whole with t0-2m left out (not empty: a split cell's left-out quarter, or an
+    empty layer, would only build the same again; nor an hrdem cell with no lidar, which leaves it out on
+    purpose), or lacks its compiled tile (`tile_version`, default the current
     one). At most `max_cells` per run, in the areas' order, each cell once; those `retry` lists (the live
     retry.json's cells) after every other ("The plan builds failed cells last").
     """
@@ -506,13 +513,16 @@ def plan(areas, live, current_recipe, max_cells, per_job, today=None, refresh_da
     if tile_version is None:
         from . import tile
         tile_version = tile.TILE_VERSION
+    recipe_of = current_recipe if callable(current_recipe) else (lambda _source: current_recipe)
+    src_of = cell_sources(areas)
     prev = (live or {}).get('cells', {})
     todo = []
     for c in site_coverage(areas):
         e = prev.get(c)
-        if (e is None or e.get('recipe') != current_recipe
+        if (e is None or e.get('recipe') != recipe_of(src_of[c])
                 or (today - datetime.date.fromisoformat(e['built'])).days > refresh_days
-                or (not is_split(e) and left_out(e['layers'][OPTIONAL_LAYER]))
+                or (not is_split(e) and left_out(e['layers'][OPTIONAL_LAYER])
+                    and not (src_of[c] == 'hrdem' and e['sources']['lidar'] == 0))
                 or lacks_tile(e, tile_version)):
             todo.append(c)
     last = set(retry)
@@ -567,7 +577,8 @@ The elevation data behind these files is from two sources:
 - In the United States, the USGS 3D Elevation Program (3DEP): 1 m lidar DEMs and, where lidar has a
   gap, the 1/3 arc-second seamless DEM. USGS data is in the public domain. Please credit:
   "U.S. Geological Survey, 3D Elevation Program".
-- In Canada, Natural Resources Canada's High Resolution Digital Elevation Model (HRDEM), lidar only.
+- In Canada, Natural Resources Canada's High Resolution Digital Elevation Model (HRDEM), lidar, and,
+  where lidar has a gap, its Medium Resolution Digital Elevation Model (MRDEM-30, 30 m).
   Contains information licensed under the Open Government Licence – Canada.
   {OGL_CANADA}
 
@@ -640,7 +651,7 @@ def main_plan(argv=None):
     except (ValueError, RuntimeError, OSError, json.JSONDecodeError) as e:
         print(f'::error::{publish.safe(str(e))}', file=sys.stderr)
         return 1
-    chunks = plan(areas, live, recipe.RECIPE, MAX_CELLS_PER_RUN, CELLS_PER_JOB, tile_version=tile.TILE_VERSION,
+    chunks = plan(areas, live, recipe.current, MAX_CELLS_PER_RUN, CELLS_PER_JOB, tile_version=tile.TILE_VERSION,
                   retry=retry)
     jobs = [' '.join(chunk) for chunk in chunks]
     print(f'jobs={json.dumps(jobs)}')

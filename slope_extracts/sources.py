@@ -5,10 +5,11 @@
   their own 2 m overviews.
 - The 1/3 arc-second (~10 m) seamless DEM, where no lidar covers a pixel.
 
-`hrdem`, Natural Resources Canada's HRDEM (Open Government Licence - Canada), lidar only:
-- the 1 m mosaic's DTM tiles (cloud-optimised GeoTIFFs), found through NRCan's STAC catalogue;
+`hrdem`, Natural Resources Canada's HRDEM and MRDEM (Open Government Licence - Canada):
+- the HRDEM 1 m mosaic's DTM tiles (cloud-optimised GeoTIFFs), found through NRCan's STAC catalogue;
 - the catalogue's lidar projects meeting the frame, for the entry and the credit. No project means no
-  lidar: the cell is built empty without reading elevation.
+  lidar: no mosaic tile is read, and the cell is built from the fill alone;
+- MRDEM-30's DTM, one cloud-optimised GeoTIFF for all of Canada, where no lidar covers a pixel.
 
 Every answer is untrusted: only GeoTIFF URLs of the exact trusted forms are used, and only plain ids.
 """
@@ -79,6 +80,12 @@ def dem10m_tiles(south, west, north, east):
 # --- NRCan HRDEM (british-columbia) ----------------------------------------------------------------
 
 STAC_SEARCH = 'https://datacube.services.geo.ca/stac/api/search'
+# The fill where BC has no lidar: one fixed file, never a catalogue's answer ("Elevation in an hrdem area
+# comes from NRCan lidar, then MRDEM-30").
+MRDEM_DTM = 'https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif'
+# Each request for it times out after this many seconds (retried as other reads are), so a hung server
+# fails a cell in minutes, not at the 60-minute limit.
+MRDEM_TIMEOUT_S = 60
 HRDEM_MOSAIC = 'hrdem-mosaic-1m'
 HRDEM_PROJECTS = 'hrdem-lidar'
 HRDEM_DTM = re.compile(r'https://canelevation-dem\.s3\.ca-central-1\.amazonaws\.com/hrdem-mosaic-1m/'
