@@ -676,7 +676,8 @@ def test_a_live_site_without_a_list_plans_as_before_and_gets_one(tmp_path, monke
     monkeypatch.setattr(publish, 'http_get', live.get)
     assert site.main_plan([]) == 0
     jobs = json.loads(capsys.readouterr().out.split('jobs=', 1)[1].split('\n', 1)[0])
-    order = [c for c in site.site_coverage(AREAS) if c != DILLON]
+    # main_plan reads the repository's own areas.json
+    order = [c for c in site.site_coverage(site.load_areas()) if c != DILLON]
     assert ' '.join(jobs).split() == order[:48]
     sitefake.artifact(tmp_path, [OTHER])
     _c, out = run(tmp_path, live, 'second')
