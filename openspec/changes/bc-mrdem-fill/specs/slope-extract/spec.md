@@ -28,7 +28,7 @@ and `https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dt
 ### Requirement: An hrdem cell fails when MRDEM-30 can't be read
 
 An `hrdem` cell whose MRDEM-30 read fails SHALL fail, keeping its previous files, rather than be built
-with its gaps empty.
+with its gaps empty. Each request for MRDEM-30 SHALL time out after 60 s, retried as other reads are.
 
 #### Scenario: MRDEM-30 doesn't answer
 
@@ -100,15 +100,20 @@ keep its `t0-2m` whatever its lidar share.
 
 ### Requirement: Each elevation source has its current recipe
 
-A cell's entry SHALL name the current recipe of its area's source, and the plan SHALL compare a built
-cell's recipe with that of its source only, so that changing what one source's cells hold rebuilds only
-that source's cells.
+A source's current recipe SHALL be the greater of the shared recipe and the source's own, if it has
+one. A cell's entry SHALL name its area's source's current recipe, and the plan SHALL compare a built
+cell's recipe with that only, so changing one source's own recipe rebuilds only that source's cells.
 
 #### Scenario: Only one source's recipe moves
 
 - **WHEN** the current recipe is 3 for `hrdem` and 2 for `3dep`, and a Colorado cell and a BC cell were
   both built today with recipe 2
 - **THEN** the run builds the BC cell again and not the Colorado cell
+
+#### Scenario: A later shared bump
+
+- **WHEN** the shared recipe becomes 4 while `hrdem`'s own is 3, and a BC cell was built today with recipe 3
+- **THEN** the run builds it again, and its entry names recipe 4
 
 #### Scenario: A rebuilt BC cell
 
@@ -153,11 +158,29 @@ either form, whatever the cell's source, and keep it as given.
 
 ## MODIFIED Requirements
 
+### Requirement: Tier 0 holds every band and the cliffs
+
+Tier 0 SHALL hold bands `27`, `30`, `32`, `35` (35–45°), `45`, `50` (50°+) and cliffs `60`, which lie over
+`50` from 60°. Cliffs
+SHALL always come from the 2 m DEM (sieve 6 px, simplify 1.8 m, minimum 8 m²). Bands SHALL come from the
+3 m DEM in layer `t0-3m` (sieve 10 px, simplify 2.7 m, minimum 18 m²) and, unless that layer is left
+out, from the 2 m DEM in layer `t0-2m` (sieve 10 px, simplify 1.8 m, minimum 8 m²).
+
+#### Scenario: A cone of known slopes
+
+- **WHEN** a cell of a `3dep` area is built from a DEM of concentric rings at 28°, 31°, 33°, 37°, 42°, 47°, 53° and 62°
+- **THEN** both tier-0 layers hold polygons in all seven classes, and its entry names recipe 2
+
+#### Scenario: A plane at 62 degrees
+
+- **WHEN** a DEM is a plane sloping 62°
+- **THEN** its pixels are in band `50` and in cliffs `60` at tier 0
+
 ### Requirement: A run builds missing and stale cells, at most 48
 
 The plan job SHALL read the live manifest and tile indexes and choose each covered cell once that its tile
 doesn't list, lists with a recipe other than its source's, built over 300 days ago, whole with `t0-2m` left
-out (not empty) unless an `hrdem` cell with `lidar` 0, or without its compiled tile: at most 48, in the order "The plan builds
+out (not empty; except an `hrdem` cell with `lidar` 0), or without its compiled tile: at most 48, in the order "The plan builds
 failed cells last" gives, in jobs of 3 cells. With none to build, no build job SHALL run, nor a deploy job
 unless the live manifest is version 1.
 

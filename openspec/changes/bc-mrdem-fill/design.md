@@ -43,6 +43,9 @@ entry's fractions are the only signal); changing the cell format, the manifest v
 - **An unreadable MRDEM fails the cell.** The US fill drops a 10 m tile that fails a HEAD request;
   BC's one MRDEM file is read without that filter, so an outage fails cells (keeping their files)
   instead of publishing them empty.
+- **MRDEM requests time out after 60 s** (GDAL's HTTP timeout, for that read only, with the usual
+  retries), so a hung MRDEM fails a cell in minutes rather than at the 60-minute cell limit; the
+  US reads keep their settings.
 - **The no-project cell still runs the Vancouver probe** before it is built without lidar: an outage that
   empties the projects search would otherwise replace good lidar cells with 30 m ones.
 
@@ -60,7 +63,9 @@ entry's fractions are the only signal); changing the cell format, the manifest v
 
 Merge once the reader is confirmed; the next runs rebuild all of BC's 2,376 cells (recipe 2 → 3, the
 55 full-lidar cells too, whose bytes don't change), 48 per run,
-about 49 runs. Rollback: revert the PR and set `hrdem` back to a new recipe number; cells rebuild empty.
+about 50 runs. Rollback: not a revert (live entries holding `dem30m` would then fail the reverted check
+and stop every run); instead keep the `dem30m`-tolerant check and per-source recipe, turn the fill off,
+and raise `hrdem`'s recipe so BC rebuilds without it.
 
 ## Owner decisions and open questions
 

@@ -10,6 +10,7 @@
       "Each elevation source has its current recipe": null,
       "The catalogue must answer before a cell is built without lidar": null,
       "An entry's sources are lidar, dem10m and none, and dem30m on an hrdem cell": null,
+      "Tier 0 holds every band and the cliffs": "268208868912514ea63dd9d02de359881fe567e4b4bdfd8259af73970fda9fbe",
       "A run builds missing and stale cells, at most 48": "49eeed4f193f16c1ef6460c48b43f065bfa57cc2c9ec9a261be0e0732642d756",
       "A built cell's entry gives its build and its layers": "9f2c4dedc70d2fa35122402e2e782e9b52c4f3260dd1a17f564ccfa3ec00947e",
       "The site carries its sources notice": "8080120eb7e8c12add92a8d77401abc49b968738d51ee9aa7e3f0862b318e262",
