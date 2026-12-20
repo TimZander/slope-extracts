@@ -25,4 +25,4 @@
 - [x] 5.1 ADR superseding 0036 (owner's decision, trial numbers, the contract), ADR 0036 marked superseded, index updated. Verify: files exist, README lists it
 - [x] 5.2 Two real cells built locally (one with no lidar, one partly lidar: the larger read, against memory and the 60-minute limit), numbers in `docs/measurements.md`. Verify: entries show `dem30m`, the first with `t0-2m` left out
 - [x] 5.3 Attack test of the deploy job's entry check: `dem30m` as NaN, `true`, a string, an object, 1.5, -0.1, without `dem10m`, with a fifth key; each refused (tests in `tests/`). Verify: pytest
-- [ ] 5.4 Conformance review and `/security-review` (the deploy job's entry check changes). Verify: findings routed or none
+- [x] 5.4 Conformance review and `/security-review` (the deploy job's entry check changes). Verify: findings routed or none
