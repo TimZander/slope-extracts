@@ -290,7 +290,10 @@ def test_the_live_site_is_checked_after_the_deployment_without_a_secret():
 # ADR 0040: the owner's areas, in the owner's order
 def test_the_repositorys_areas_are_the_owners():
     areas = site.load_areas(str(ROOT / 'areas.json'))
-    assert [a['id'] for a in areas] == ['colorado', 'british-columbia', 'wyoming', 'utah', 'idaho']
+    # adamant: a temporary area that puts 15 BC cells first in the plan (ADR 0055); inside BC, so the
+    # coverage is unchanged
+    assert [a['id'] for a in areas] == ['adamant', 'colorado', 'british-columbia', 'wyoming', 'utah', 'idaho']
+    assert set(site.area_coverage(areas[0])) <= set(site.area_coverage(areas[2])) and areas[0]['source'] == areas[2]['source']
     boxes = {a['id']: a['boxes'] for a in areas}
     assert boxes['idaho'] == [{'south': 42.01, 'west': -117.23, 'north': 48.99, 'east': -111.05}]
     assert boxes['utah'] == [{'south': 37.01, 'west': -114.04, 'north': 41.99, 'east': -109.06}]

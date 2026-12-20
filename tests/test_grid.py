@@ -59,7 +59,8 @@ def test_an_invalid_areas_list_is_refused(bad):
 
 def test_the_repositorys_areas_list_is_valid():
     areas = site.load_areas()
-    assert areas[0]['id'] == 'colorado' and len(site.area_coverage(areas[0])) == 464
+    colorado = next(a for a in areas if a['id'] == 'colorado')
+    assert len(site.area_coverage(colorado)) == 464
 
 
 # Requirement: A cell is built and stored once, whatever covers it
