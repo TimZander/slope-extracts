@@ -336,9 +336,24 @@ def test_a_flat_cell_has_no_tile(mini_cell, tmp_path, monkeypatch):
     assert sorted(p.name for p in (tmp_path / 'out' / mini_cell).iterdir()) == ['entry.json']
 
 
-def test_an_empty_hrdem_cell_has_no_tile(tmp_path):
-    entry = build_cell._write_empty('158_-425', str(tmp_path))
-    assert entry['tile'] == {'bytes': 0, 'version': tile.TILE_VERSION}
+def test_an_hrdem_cell_of_no_elevation_has_no_tile(mini_cell, tmp_path, monkeypatch):
+    """An hrdem cell no lidar project meets and MRDEM-30 has no value over (sea): no polygon, no tile."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from slope_extracts import sources
+    path = tmp_path / 'sea.tif'
+    with rasterio.open(path, 'w', driver='GTiff', width=200, height=200, count=1, dtype='float32', crs='EPSG:26913',
+                       transform=from_origin(390000, 4390000, 30.0, 30.0), nodata=-32767.0) as dst:
+        dst.write(np.full((200, 200), -32767.0, dtype='float32'), 1)
+    monkeypatch.setattr(sources, 'MRDEM_DTM', str(path))
+    monkeypatch.setattr(sources, 'hrdem_tiles', lambda *a, **k: ['x'])
+    monkeypatch.setattr(sources, 'hrdem_projects', lambda *a, **k: [])
+    monkeypatch.setattr(sources, 'hrdem_probe', lambda **k: None)
+    calls = []
+    monkeypatch.setattr(tile, 'compile_tile', lambda *a, **k: calls.append(a))
+    entry = build_cell.build(mini_cell, str(tmp_path / 'out'), source='hrdem', log=lambda *_: None)
+    assert entry['tile'] == {'bytes': 0, 'version': tile.TILE_VERSION} and calls == []
 
 
 def test_a_rejected_tile_publishes_the_cell_without_it(mini_cell, cone_dem, tmp_path, monkeypatch):

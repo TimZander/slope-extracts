@@ -54,3 +54,10 @@ def cone_dem(tmp_path):
                        crs=CRS, transform=from_origin(left, top, res, res), nodata=np.nan) as dst:
         dst.write(z, 1)
     return str(path)
+
+
+@pytest.fixture(autouse=True)
+def no_real_mrdem(monkeypatch, tmp_path):
+    """No test fetches the real MRDEM-30: a test that needs it gives a local file; any other read fails."""
+    from slope_extracts import sources
+    monkeypatch.setattr(sources, 'MRDEM_DTM', str(tmp_path / 'no-mrdem-in-tests.tif'))
