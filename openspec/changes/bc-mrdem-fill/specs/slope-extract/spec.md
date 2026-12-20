@@ -25,6 +25,16 @@ and `https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dt
 - **WHEN** the catalogue lists a mosaic tile whose DTM is on another host, or is its `-dsm.tif`
 - **THEN** that tile is not read
 
+### Requirement: An hrdem cell fails when MRDEM-30 can't be read
+
+An `hrdem` cell whose MRDEM-30 read fails SHALL fail, keeping its previous files, rather than be built
+with its gaps empty.
+
+#### Scenario: MRDEM-30 doesn't answer
+
+- **WHEN** the MRDEM-30 file answers 404 or times out while an `hrdem` cell is built
+- **THEN** the cell fails, keeps its previous files, and is planned again by the next run
+
 ### Requirement: An hrdem entry records its MRDEM-30 share and its projects
 
 An `hrdem` cell's entry SHALL record `dem10m` 0, `dem30m` the share of its frame MRDEM-30 fills, and,
@@ -62,9 +72,10 @@ the cell SHALL read no mosaic tile and SHALL be built from MRDEM-30 alone: its e
 
 ### Requirement: An hrdem cell with no lidar leaves out its 2 m layer
 
-An `hrdem` cell whose frame has no lidar pixel SHALL leave out its `t0-2m` layer, whole or in each of
-its quarters, with the left-out marker and no file and no warning, and count the cell as built. A `3dep`
-cell SHALL keep its `t0-2m` whatever its lidar share.
+An `hrdem` cell whose frame has no lidar pixel SHALL leave out its `t0-2m` layer, whole or in each
+quarter, with the left-out marker, no file and no warning, wherever its `t0-3m` holds a polygon, and
+count the cell as built; where its `t0-3m` holds none, its `t0-2m` SHALL be empty. A `3dep` cell SHALL
+keep its `t0-2m` whatever its lidar share.
 
 #### Scenario: A cell built from MRDEM-30 alone
 
@@ -76,6 +87,11 @@ cell SHALL keep its `t0-2m` whatever its lidar share.
 
 - **WHEN** lidar covers 1% of an `hrdem` cell's frame
 - **THEN** its `t0-2m` is built as usual, MRDEM-30's part included
+
+#### Scenario: A cell of sea
+
+- **WHEN** an `hrdem` cell with no lidar has no polygon in any layer
+- **THEN** its `t0-2m` is `{"bytes": 0, "tiers": {}}` like its other layers, not the left-out marker
 
 #### Scenario: A 3dep cell with no lidar
 
@@ -122,7 +138,7 @@ lidar, when the projects search over a place known to have lidar (Vancouver) fin
 An entry's `sources` SHALL map exactly `lidar`, `dem10m` and `none`, or exactly those and `dem30m`, each
 to a fraction from 0 to 1 of the cell's buffered frame. A `3dep` cell's SHALL have no `dem30m`; an
 `hrdem` cell built from now on SHALL have it. The deploy job and the live tile-index check SHALL accept
-either form and keep it as given.
+either form, whatever the cell's source, and keep it as given.
 
 #### Scenario: Sources with and without dem30m
 
@@ -141,7 +157,7 @@ either form and keep it as given.
 
 The plan job SHALL read the live manifest and tile indexes and choose each covered cell once that its tile
 doesn't list, lists with a recipe other than its source's, built over 300 days ago, whole with `t0-2m` left
-out (not empty) and `lidar` above 0, or without its compiled tile: at most 48, in the order "The plan builds
+out (not empty) unless an `hrdem` cell with `lidar` 0, or without its compiled tile: at most 48, in the order "The plan builds
 failed cells last" gives, in jobs of 3 cells. With none to build, no build job SHALL run, nor a deploy job
 unless the live manifest is version 1.
 
@@ -164,14 +180,19 @@ unless the live manifest is version 1.
 #### Scenario: A whole cell built without its 2 m layer
 
 - **WHEN** its tile index lists a cell in `cells`, built today with the current recipe, with its `t0-2m` left out
-  and `sources` giving `lidar` above 0
-- **THEN** the run builds it again
+- **THEN** the run builds it again, unless it is an `hrdem` cell whose `sources` give `lidar` 0
 
 #### Scenario: A BC cell with no lidar built without its 2 m layer
 
 - **WHEN** its tile index lists an `hrdem` cell in `cells`, built today with the current recipe, with its
   `t0-2m` left out and `sources` giving `lidar` 0
 - **THEN** the run doesn't build it
+
+#### Scenario: A 3dep cell with no lidar built without its 2 m layer
+
+- **WHEN** its tile index lists a `3dep` cell in `cells`, built today with the current recipe, with its
+  `t0-2m` left out and `sources` giving `lidar` 0
+- **THEN** the run builds it again
 
 #### Scenario: A split cell with a quarter's 2 m layer left out
 
@@ -243,6 +264,57 @@ The manifest's `attribution` SHALL credit USGS 3DEP and NRCan's HRDEM and MRDEM.
 - **WHEN** a built cell of an `hrdem` area used project `BC-Example_2019-1m`
 - **THEN** `LICENSE.txt` holds the Open Government Licence – Canada's statement, names HRDEM and MRDEM and
   lists that project, and `manifest.json`'s `attribution` names USGS 3DEP, HRDEM and MRDEM
+
+### Requirement: An oversize 2 m layer is left out of its cell
+
+When a split cell's quarter's `t0-2m` file would still be over 20 MiB of gzip or 64 MiB of JSON, the
+build job SHALL write that quarter without the file, log a GitHub `::warning::` annotation naming the
+cell, the quarter and the layer, and count the cell as built. A quarter's `t0-3m` or `t1-4` file over
+either limit SHALL fail its cell. A whole cell's layer SHALL never be left out for its size: the cell is split. The
+limits are those the deploy job checks; this rule changes none of them.
+
+#### Scenario: A 2 m layer too large to publish
+
+- **WHEN** a cell's `t0-2m` file would be 24 MB of gzip, and its other two layers are 5 MB each
+- **THEN** the cell is split into its four quarters, and no layer is left out where its quarter's file fits
+
+#### Scenario: A 2 m layer whose JSON is too large
+
+- **WHEN** a cell's `t0-2m` file would be 15 MB of gzip unpacking to 70 MB of JSON
+- **THEN** the cell is split, as above
+
+#### Scenario: A 3 m layer too large to publish
+
+- **WHEN** a cell's `t0-3m` file would be 24 MB of gzip
+- **THEN** the cell is split, as above, where it used to fail
+
+#### Scenario: A zoomed-out layer whose JSON is too large
+
+- **WHEN** a cell's `t1-4` file would be 15 MB of gzip unpacking to 70 MB of JSON
+- **THEN** the cell is split, as above, where it used to fail
+
+#### Scenario: A quarter's 2 m layer still too large
+
+- **WHEN** a split cell's quarter `316_-850` would have a 22 MB `t0-2m` file, and every other file is under 10 MB
+- **THEN** that quarter's folder holds `t0-3m.json.gz` and `t1-4.json.gz` but no `t0-2m.json.gz`, its
+  entry marks that `t0-2m` left out, the job logs a warning naming the cell, `316_-850` and `t0-2m`,
+  and the job doesn't fail
+
+#### Scenario: A quarter's 3 m layer too large
+
+- **WHEN** a split cell's quarter would have a 24 MB `t0-3m` file
+- **THEN** the cell fails, the build job leaves it out of the artifact, and the job ends red
+
+#### Scenario: A quarter's zoomed-out layer whose JSON is too large
+
+- **WHEN** a split cell's quarter would have a `t1-4` file of 15 MB unpacking to 70 MB of JSON
+- **THEN** the cell fails, the build job leaves it out of the artifact, and the job ends red
+
+#### Scenario: A whole hrdem cell with no lidar
+
+- **WHEN** an `hrdem` cell with no lidar and polygons in `t0-3m` is built whole
+- **THEN** its `t0-2m` is left out as "An hrdem cell with no lidar leaves out its 2 m layer" says, and it
+  is not split for that
 
 ## REMOVED Requirements
 

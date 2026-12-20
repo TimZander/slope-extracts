@@ -46,5 +46,5 @@ there ("CalTopo has slope shading for this area, just may not be super detailed"
   source, the left-out `t0-2m` marker on many BC cells, and new attribution text. The reader must
   accept these before rebuilt BC cells are published, so this PR waits for that confirmation before it
   merges (merging starts the BC rebuild).
-- Rebuild: about 2,321 BC cells in about 49 runs; about 3–6 GB more; site files rise from about
+- Rebuild: all 2,376 BC cells (the 55 with full lidar change only their recipe) in about 50 runs; about 3–6 GB more; site files rise from about
   9,100 to about 14,000 of the 19,000 limit.

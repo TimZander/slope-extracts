@@ -40,6 +40,9 @@ entry's fractions are the only signal); changing the cell format, the manifest v
 - **A recipe per source** (`recipe.SOURCE_RECIPE`, `hrdem` 3 over the shared `RECIPE` 2) rather than a
   global bump, which would rebuild ~4,000 US cells for nothing. A later shared bump must exceed every
   per-source number; `recipe.py` says so.
+- **An unreadable MRDEM fails the cell.** The US fill drops a 10 m tile that fails a HEAD request;
+  BC's one MRDEM file is read without that filter, so an outage fails cells (keeping their files)
+  instead of publishing them empty.
 - **The no-project cell still runs the Vancouver probe** before it is built without lidar: an outage that
   empties the projects search would otherwise replace good lidar cells with 30 m ones.
 
@@ -55,9 +58,17 @@ entry's fractions are the only signal); changing the cell format, the manifest v
 
 ## Migration Plan
 
-Merge once the reader is confirmed; the next runs rebuild BC's 2,376 cells (recipe 2 → 3), 48 per run,
+Merge once the reader is confirmed; the next runs rebuild all of BC's 2,376 cells (recipe 2 → 3, the
+55 full-lidar cells too, whose bytes don't change), 48 per run,
 about 49 runs. Rollback: revert the PR and set `hrdem` back to a new recipe number; cells rebuild empty.
 
-## Open Questions
+## Owner decisions and open questions
 
-None that change the specs: the owner decided the source, the resampling and the label (2026-12-20).
+The owner decided, relayed by the orchestrating session on 2026-12-20: fill BC from MRDEM-30, cubic,
+only where no lidar covers a pixel; label it `dem30m` rather than reuse `dem10m`; leave `t0-2m` out for
+fill-only cells "if the contract allows"; rebuild only BC, not through a shared recipe bump; credit
+MRDEM under the Open Government Licence – Canada. These are recorded in this change's ADR.
+
+Open: whether garmin-map's reader already accepts the extra `sources` key, recipe numbers differing by
+source, many left-out `t0-2m` markers and the new attribution text. Assumption: it does, or is changed
+first; the PR does not merge until the orchestrator confirms.
