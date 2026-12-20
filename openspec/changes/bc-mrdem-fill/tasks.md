@@ -1,0 +1,27 @@
+# Tasks
+
+## 1. Recipe per source
+
+- [ ] 1.1 Tests (failing first) for "Each elevation source has its current recipe": an `hrdem` cell's entry names the `hrdem` recipe; the plan rebuilds a BC cell at the old recipe and not a Colorado one. Verify: `python -m pytest -q tests -k recipe`
+- [ ] 1.2 `recipe.SOURCE_RECIPE` and `recipe.current(source)`; `build_cell` and `site.plan` use them. Verify: 1.1 passes
+
+## 2. Entry sources and the 2 m rule
+
+- [ ] 2.1 Tests (failing first) for "A built cell's entry gives its build and its layers" (with and without `dem30m`, another key refused) and the plan's left-out exception for `hrdem` cells with `lidar` 0. Verify: pytest
+- [ ] 2.2 `site.validate_entry` and `manifest_entry` accept and copy the optional `dem30m`; `site.plan` excepts such cells. Verify: 2.1 passes
+
+## 3. The MRDEM-30 fill
+
+- [ ] 3.1 Tests (failing first) on a synthetic DEM for "Elevation in an hrdem area comes from NRCan lidar, then MRDEM-30", "An hrdem entry records its MRDEM-30 share and its projects", "An hrdem cell with no lidar project is built from MRDEM-30 alone", "An hrdem cell with no lidar leaves out its 2 m layer" and "The catalogue must answer before a cell is built without lidar". Verify: pytest
+- [ ] 3.2 `sources.MRDEM_DTM`, cubic fill in `dem.elevation_2m`, `build_cell` hrdem branch fills, records `dem30m`, leaves `t0-2m` out with no lidar; `_write_empty` removed. Verify: 3.1 passes, whole suite green
+
+## 4. Credit
+
+- [ ] 4.1 Tests (failing first) for "The site carries its sources notice": MRDEM in `LICENSE.txt` and `attribution`. Verify: pytest
+- [ ] 4.2 `site.ATTRIBUTION`, `license_text`, README and module docstrings. Verify: 4.1 passes
+
+## 5. Record and review
+
+- [ ] 5.1 ADR superseding 0036 (owner's decision, trial numbers, the contract), ADR 0036 marked superseded, index updated. Verify: files exist, README lists it
+- [ ] 5.2 One real cell built locally from MRDEM (no lidar), its numbers in `docs/measurements.md`. Verify: entry shows `dem30m` and `t0-2m` left out
+- [ ] 5.3 Conformance review and `/security-review` (the deploy job's entry check changes). Verify: findings routed or none
