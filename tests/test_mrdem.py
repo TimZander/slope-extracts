@@ -279,7 +279,8 @@ def test_a_cell_fails_when_mrdem_cant_be_read(mini_cell, half_cone, hrdem, tmp_p
     hrdem['projects'] = projects
     hrdem['tiles'] = [half_cone]
     monkeypatch.setattr(build_cell, '_http_exists', lambda u: False)  # never used to drop MRDEM
-    with pytest.raises(Exception):
+    from rasterio.errors import RasterioIOError
+    with pytest.raises(RasterioIOError, match='missing-mrdem'):
         build_cell.build(mini_cell, str(tmp_path / 'out'), source='hrdem', log=quiet)
     assert not (tmp_path / 'out' / mini_cell).exists()
 
@@ -323,3 +324,57 @@ def test_the_notice_and_attribution_name_mrdem():
     assert 'Contains information licensed under the Open Government Licence – Canada.' in text
     for name in ('USGS 3D Elevation Program', 'HRDEM', 'MRDEM', 'Open Government Licence – Canada'):
         assert name in site.ATTRIBUTION
+
+
+# --- conformance review: the rule on counted lidar pixels, the real recipe numbers, the read error, the
+# live tile-index check
+
+@pytest.fixture
+def lidar_speck(tmp_path):
+    """1 m lidar over a 12 x 12 m patch only: well under 0.005 % of the frame, so its rounded share is 0."""
+    left, bottom, right, top = frame_box()
+    cx, cy = (left + right) / 2, (bottom + top) / 2
+    z = np.full((12, 12), 1500.0, dtype='float32')
+    return write_tif(tmp_path / 'speck.tif', z, cx, cy, 1.0)
+
+
+# Requirement: An hrdem cell with no lidar leaves out its 2 m layer ("A cell with some lidar")
+def test_a_few_lidar_pixels_keep_the_2m_layer(mini_cell, lidar_speck, mrdem_plane, hrdem, tmp_path, monkeypatch):
+    monkeypatch.setattr(sources, 'MRDEM_DTM', mrdem_plane)
+    hrdem['tiles'] = [lidar_speck]
+    e = build_cell.build(mini_cell, str(tmp_path), source='hrdem', log=quiet)
+    assert e['sources']['lidar'] == 0  # rounded to 0 ...
+    assert e['layers']['t0-2m']['bytes'] > 0  # ... but there is lidar: t0-2m is built
+    assert (tmp_path / mini_cell / 't0-2m.json.gz').exists()
+
+
+# Requirement: Each elevation source has its current recipe (the numbers this change sets)
+def test_this_change_moves_hrdem_to_recipe_3_and_leaves_3dep_at_2():
+    assert recipe.current('hrdem') == 3 and recipe.current('3dep') == 2
+
+
+# Requirement: An hrdem cell fails when MRDEM-30 can't be read (the read itself fails it)
+def test_the_failure_is_the_mrdem_read(mini_cell, hrdem, tmp_path, monkeypatch):
+    from rasterio.errors import RasterioIOError
+    monkeypatch.setattr(sources, 'MRDEM_DTM', str(tmp_path / 'missing-mrdem.tif'))
+    hrdem['projects'] = []
+    with pytest.raises(RasterioIOError, match='missing-mrdem'):
+        build_cell.build(mini_cell, str(tmp_path / 'out'), source='hrdem', log=quiet)
+
+
+# Requirement: An entry's sources are lidar, dem10m and none, and dem30m on an hrdem cell (the live check)
+def test_the_live_tile_index_check_accepts_and_keeps_dem30m():
+    bc = dict(entry(BC_CELL, recipe=3, built=TODAY), tile={'bytes': 500, 'version': 1},
+              sources={'lidar': 0, 'dem10m': 0, 'dem30m': 0.9987, 'none': 0.0013})
+    co = dict(entry(DILLON, recipe=2, built=TODAY), tile={'bytes': 500, 'version': 1})
+    cells = {BC_CELL: site.manifest_entry(bc), DILLON: site.manifest_entry(co)}
+    tiles = site.build_tiles([CO_AREA, BC_AREA], cells)
+    m = site.build_manifest([CO_AREA, BC_AREA], tiles, {t: 100 for t in tiles}, {})
+    for t, doc in tiles.items():
+        got = site.validate_tile_index(json.loads(json.dumps(doc)), t, m['tiles'][t])
+        for c, e in got.items():
+            assert e['sources'] == cells[c]['sources']
+    bad = json.loads(json.dumps(tiles[grid.tile_of(BC_CELL)]))
+    bad['cells'][BC_CELL]['sources']['dem30m'] = 2
+    with pytest.raises(ValueError):
+        site.validate_tile_index(bad, grid.tile_of(BC_CELL), m['tiles'][grid.tile_of(BC_CELL)])

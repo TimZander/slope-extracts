@@ -151,7 +151,7 @@ def _search(collection, south, west, north, east, post):
 
 def hrdem_tiles(south, west, north, east, post=None):
     """The 1 m mosaic's trusted DTM URLs meeting a lat/lon box, sorted. The mosaic covers all of Canada,
-    so an answer with none is a failure ("The catalogue must answer before a cell is built empty")."""
+    so an answer with none is a failure ("The catalogue must answer before a cell is built without lidar")."""
     feats = _search(HRDEM_MOSAIC, south, west, north, east, post or _post_json)
     urls = set()
     for f in feats:
@@ -176,7 +176,7 @@ def hrdem_probe(post=None):
         return
     if not hrdem_projects(*PROBE_BOX, post=post):
         raise RuntimeError('the NRCan catalogue lists no lidar project over Vancouver either: '
-                           'its projects search is answering wrong, so no cell is built empty')
+                           'its projects search is answering wrong, so no cell is built without lidar')
     _PROBED = True
 
 
