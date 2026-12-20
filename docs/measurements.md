@@ -58,3 +58,23 @@ pilot build running alongside. A phone is not measured.
 | Polish text (the spike's) | 86 MB | – |
 | JSON of delta map units | 18.8 MB | 5.0 MB |
 | varint binary of delta map units | 7.3 MB | 4.5 MB |
+
+## BC with the MRDEM-30 fill (bc-mrdem-fill), 2026-12-20
+
+Built in a cloud container (4 cores, 15 GB; Python 3.13, rasterio 1.5.2) with this change's code against
+the real NRCan catalogue, HRDEM 1 m mosaic and MRDEM-30 (cubic), recipe 3. The two cells ran at the
+same time, so each time is pessimistic.
+
+| Cell | Area | Sources | Time | Peak memory | t0-3m polygons / MB | t0-2m | t1-4 MB | tile MB | Live (recipe 2) |
+|---|---|---|---|---|---|---|---|---|---|
+| 206_-472 | Adamants, no lidar | `dem30m` 1.0 | 58 s | 4.2 GB | 11,327 / 1.35 | left out | 0.31 | 1.58 | empty, no files |
+| 205_-470 | Golden, partly lidar | `lidar` 0.14, `dem30m` 0.86 | 197 s | 5.4 GB | 32,258 / 1.73 | 59,991 / 2.73 MB | 0.19 | 1.87 | 0.53 / 1.18 / 0.02 MB, tile 0.54 MB |
+
+The evaluation that chose MRDEM-30 (lidar against each fallback, band by band) is in ADR 0054.
+
+Rebuild plan: all 2,376 BC cells move from recipe 2 to 3 (1,704 now empty, 617 partly lidar, 55 full),
+48 per run, about 50 runs. Estimate: fill-only cells about 1–2 min each (about 50 runner-hours with
+the partial cells at their current cost; free on this public repository). Size: about 1–5 MB per
+filled cell, so about 3–6 GB more. Files: about 9,100 on the site now; each filled cell adds
+`t0-3m`, `t1-4` and `tile.img` (no `t0-2m` without lidar), so about 5,100 more, about 14,200 in all,
+under the 19,000 limit.

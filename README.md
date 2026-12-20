@@ -1,20 +1,22 @@
 # slope-extracts
 
 Slope-angle shading cells for [garmin-map](https://maps.timzander.com)'s slope layer, computed from the
-USGS 3D Elevation Program (3DEP) in the United States and Natural Resources Canada's HRDEM lidar in
-Canada, and published as a static site at <https://slope.timzander.com>.
+USGS 3D Elevation Program (3DEP) in the United States and Natural Resources Canada's HRDEM lidar and
+MRDEM-30 in Canada, and published as a static site at <https://slope.timzander.com>.
 
 - **What it builds:** `openspec/specs/slope-extract` (the spec), `docs/decisions/` (why).
 - **How:** `.github/workflows/build.yml` runs every 15 minutes, one run at a time, so runs follow one
   another (and by hand). It reads the live site past its CDN cache, and builds the covered cells
-  the site lacks, built with an older recipe, or without its current compiled tile, at most 48 per run,
+  the site lacks, built with an older recipe than its source's (`recipe.current`), or without its current compiled tile, at most 48 per run,
   three per job:
   - `areas.json` lists named areas (Colorado, British Columbia, Wyoming, Utah, Idaho), each with its elevation `source`
     (`3dep` or `hrdem`) and one or more boxes; the coverage is every 0.25° cell a box
     overlaps, each cell built and stored once however many areas cover it.
   - Each build job reads 3DEP 1 m lidar (the ~10 m DEM where lidar has a gap) as a 2 m mosaic, or, in
-    an `hrdem` area, NRCan's HRDEM 1 m mosaic only, found through NRCan's STAC catalogue: where there
-    is no lidar there is no data, and a cell no lidar project meets is built empty without a read.
+    an `hrdem` area, NRCan's HRDEM 1 m mosaic, found through NRCan's STAC catalogue, and NRCan's
+    MRDEM-30 (30 m, cubic) where lidar has a gap; a cell no lidar project meets reads MRDEM-30 alone. The
+    entry's `sources` give each one's share (`dem30m` for MRDEM-30), and an `hrdem` cell with no lidar
+    leaves out its `t0-2m` (`bytes` 0, tier `0` counted at 0), which from 30 m would only repeat `t0-3m`.
   - It classifies slope into the bands and zoom tiers in `slope_extracts/recipe.py` (tier 0, the closest
     zoom: `27`, `30`, `32`, `35`–45°, `45`, `50` (50°+, under the cliffs) and cliffs `60`, since recipe 2), and writes up to
     three gzip JSON files per cell at `cells/<cell>/<layer>.json.gz`; a layer with no polygon gets no

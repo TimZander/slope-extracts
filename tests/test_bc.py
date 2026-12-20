@@ -1,4 +1,7 @@
-"""british-columbia: an area's source, NRCan's HRDEM lidar, empty cells where there is none, the credit."""
+"""british-columbia: an area's source, NRCan's HRDEM lidar, MRDEM-30 where there is none, the credit.
+
+Every test here reads MRDEM-30 from a local file of no value (sea): the real one is never fetched, and a
+cell's lidar gaps stay empty unless a test gives MRDEM-30 a value (tests/test_mrdem.py does)."""
 import copy
 import json
 
@@ -16,6 +19,22 @@ DTM = 'https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-1m/{}
 BC = {'id': 'british-columbia', 'name': 'British Columbia', 'source': 'hrdem',
       'boxes': [{'south': 49.01, 'west': -117.49, 'north': 49.24, 'east': -117.26}]}  # 1 cell, 196_-470
 CO = dict(COLORADO, source='3dep')
+
+
+@pytest.fixture(autouse=True)
+def sea_mrdem(tmp_path, monkeypatch):
+    """MRDEM-30 as a local file of no value over the mini cell's frame."""
+    from rasterio.warp import transform_bounds
+    s, w, n, e = MINI
+    left, bottom, right, top = transform_bounds('EPSG:4326', CRS, w, s, e, n, densify_pts=21)
+    left, top = left - 600, top + 600
+    wd, ht = int((right - left + 1200) / 30), int((top - bottom + 1200) / 30)
+    path = tmp_path / 'mrdem-sea.tif'
+    with rasterio.open(path, 'w', driver='GTiff', width=wd, height=ht, count=1, dtype='float32', crs=CRS,
+                       transform=from_origin(left, top, 30.0, 30.0), nodata=-32767.0) as dst:
+        dst.write(np.full((ht, wd), -32767.0, dtype='float32'), 1)
+    monkeypatch.setattr(sources, 'MRDEM_DTM', str(path))
+    return str(path)
 
 
 # --- the areas list: an area's source ------------------------------------------------------------
@@ -60,8 +79,8 @@ def test_a_manifest_area_has_no_source():
 
 
 # --- the HRDEM source, from a fake catalogue ---------------------------------------------------
-# Requirements: Elevation in an hrdem area comes from NRCan lidar only; The catalogue must answer before
-# a cell is built empty
+# Requirements: Elevation in an hrdem area comes from NRCan lidar, then MRDEM-30; The catalogue must answer
+# before a cell is built without lidar
 
 def feature(fid, href=None):
     f = {'id': fid, 'type': 'Feature', 'assets': {}}
@@ -156,17 +175,18 @@ def no_3dep(monkeypatch):
     monkeypatch.setattr(sources, 'dem10m_tiles', refuse)
 
 
-# Requirement: Elevation in an hrdem area comes from NRCan lidar only ("A cell partly covered by lidar")
-def test_an_hrdem_cell_partly_covered_reads_lidar_only(mini_cell, half_cone_dem, tmp_path, monkeypatch):
+# Requirement: Elevation in an hrdem area comes from NRCan lidar, then MRDEM-30 (a pixel neither covers has
+# none: MRDEM-30 here has no value)
+def test_an_hrdem_cell_partly_covered_where_mrdem_has_no_value(mini_cell, half_cone_dem, tmp_path, monkeypatch):
     no_3dep(monkeypatch)
     monkeypatch.setattr(sources, 'hrdem_tiles', lambda *a, **k: [half_cone_dem])
     monkeypatch.setattr(sources, 'hrdem_projects', lambda *a, **k: ['BC-Example_2019-1m'])
     e = build_cell.build(mini_cell, str(tmp_path), source='hrdem', log=lambda *_: None)
-    assert e['sources']['dem10m'] == 0 and 0.3 < e['sources']['lidar'] < 0.7
+    assert e['sources']['dem10m'] == 0 and e['sources']['dem30m'] == 0 and 0.3 < e['sources']['lidar'] < 0.7
     assert abs(e['sources']['lidar'] + e['sources']['none'] - 1) < 1e-3
     assert e['projects'] == ['BC-Example_2019-1m']
     assert e['layers']['t0-3m']['tiers']['0']['polygons'] > 0
-    # the cone's east half has no lidar: no polygon reaches past the cell's middle (a fill would)
+    # the cone's east half has no lidar and no MRDEM: no polygon reaches past the cell's middle
     from slope_extracts import cellfile
     s_, w, n_, e_ = MINI
     mid = grid.to_units((w + e_) / 2)
@@ -177,27 +197,27 @@ def test_an_hrdem_cell_partly_covered_reads_lidar_only(mini_cell, half_cone_dem,
         assert xs and max(xs) <= mid + grid.to_units(0.0002), name
 
 
-# Requirement: An hrdem cell with no lidar project is built empty without reading elevation
-def test_an_hrdem_cell_with_no_project_is_built_empty_without_a_read(mini_cell, tmp_path, monkeypatch):
+# Requirement: An hrdem cell with no lidar project is built from MRDEM-30 alone ("A cell MRDEM-30 doesn't
+# cover")
+def test_an_hrdem_cell_with_no_project_reads_no_mosaic_tile(mini_cell, tmp_path, monkeypatch, sea_mrdem):
     no_3dep(monkeypatch)
     monkeypatch.setattr(sources, 'hrdem_probe', lambda **k: None)
     calls = []
     monkeypatch.setattr(sources, 'hrdem_tiles', lambda *a, **k: calls.append('tiles') or [DTM.format('2_4')])
     monkeypatch.setattr(sources, 'hrdem_projects', lambda *a, **k: [])
-
-    def no_read(*a, **k):
-        raise AssertionError('elevation was read')
-    monkeypatch.setattr(dem, 'elevation_2m', no_read)
+    read, real = [], dem._mosaic
+    monkeypatch.setattr(dem, '_mosaic', lambda paths, *a: read.extend(paths) or real(paths, *a))
     e = build_cell.build(mini_cell, str(tmp_path), source='hrdem', log=lambda *_: None)
     assert calls == ['tiles']  # the mosaic search ran: the catalogue answered
-    assert e['sources'] == {'lidar': 0, 'dem10m': 0, 'none': 1}
+    assert read == [sea_mrdem]  # MRDEM-30 only: no mosaic GeoTIFF
+    assert e['sources'] == {'lidar': 0, 'dem10m': 0, 'dem30m': 0, 'none': 1}
     assert e['projects'] == []
     assert e['layers'] == {l: {'bytes': 0, 'tiers': {}} for l in ('t0-3m', 't0-2m', 't1-4')}
     assert sorted(p.name for p in (tmp_path / mini_cell).iterdir()) == ['entry.json']
     site.validate_entry(json.loads((tmp_path / mini_cell / 'entry.json').read_text()), mini_cell)
 
 
-# Requirement: The catalogue must answer before a cell is built empty ("An empty answer")
+# Requirement: The catalogue must answer before a cell is built without lidar ("An empty answer")
 def test_an_hrdem_cell_fails_when_the_mosaic_answer_is_empty(mini_cell, tmp_path, monkeypatch):
     no_3dep(monkeypatch)
     monkeypatch.setattr(sources, '_post_json', Catalogue(mosaic=[[]], projects=[[]]).post)
@@ -271,7 +291,7 @@ def fresh_probe(monkeypatch):
     monkeypatch.setattr(sources, '_PROBED', False)
 
 
-# Requirement: The catalogue must answer before a cell is built empty ("The projects search answers
+# Requirement: The catalogue must answer before a cell is built without lidar ("The projects search answers
 # empty everywhere")
 def test_no_project_anywhere_fails_the_cell(mini_cell, tmp_path, monkeypatch, fresh_probe):
     no_3dep(monkeypatch)
@@ -281,7 +301,7 @@ def test_no_project_anywhere_fails_the_cell(mini_cell, tmp_path, monkeypatch, fr
     assert not (tmp_path / mini_cell).exists()
 
 
-def test_the_probe_runs_once_and_lets_an_empty_cell_be_built(mini_cell, tmp_path, monkeypatch, fresh_probe):
+def test_the_probe_runs_once_and_lets_a_cell_be_built_without_lidar(mini_cell, tmp_path, monkeypatch, fresh_probe):
     no_3dep(monkeypatch)
     cat = Probed(at_probe=True)
     monkeypatch.setattr(sources, '_post_json', cat.post)
@@ -292,17 +312,15 @@ def test_the_probe_runs_once_and_lets_an_empty_cell_be_built(mini_cell, tmp_path
     assert len(probes) == 1
 
 
-# Requirement: Elevation in an hrdem area comes from NRCan lidar only ("A project id that isn't a plain
+# Requirement: An hrdem entry records its MRDEM-30 share and its projects ("A project id that isn't a plain
 # name": it doesn't count as a project meeting the frame)
-def test_a_cell_whose_only_project_has_a_bad_id_is_built_empty(mini_cell, tmp_path, monkeypatch, fresh_probe):
+def test_a_cell_whose_only_project_has_a_bad_id_is_built_without_lidar(mini_cell, tmp_path, monkeypatch, fresh_probe, sea_mrdem):
     no_3dep(monkeypatch)
     monkeypatch.setattr(sources, '_post_json', Probed(at_cell=['bad/id']).post)
-
-    def no_read(*a, **k):
-        raise AssertionError('elevation was read')
-    monkeypatch.setattr(dem, 'elevation_2m', no_read)
+    read, real = [], dem._mosaic
+    monkeypatch.setattr(dem, '_mosaic', lambda paths, *a: read.extend(paths) or real(paths, *a))
     e = build_cell.build(mini_cell, str(tmp_path), source='hrdem', log=lambda *_: None)
-    assert e['sources']['none'] == 1 and e['projects'] == []
+    assert e['sources']['none'] == 1 and e['projects'] == [] and read == [sea_mrdem]
 
 
 def test_an_answer_of_more_than_20_pages_fails():
