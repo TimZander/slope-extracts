@@ -1315,3 +1315,43 @@ def test_the_read_back_checker_accepts_a_cell_file_of_its_path():
 def test_the_read_back_checker_refuses_anything_else(path, data):
     r = check_cell_cli(path, data)
     assert r.returncode != 0 and r.stdout == b''
+
+
+# --- bc-mrdem-fill: the deploy job's sources check, attacked ----------------------------------------
+# Requirement: An entry's sources are lidar, dem10m and none, and dem30m on an hrdem cell
+
+def _with_sources_text(root, sources_json):
+    p = root / DILLON / 'entry.json'
+    text = p.read_text()
+    e = json.loads(text)
+    e['sources'] = '__SOURCES__'
+    p.write_text(json.dumps(e).replace('"__SOURCES__"', sources_json))
+
+
+def test_the_deploy_keeps_dem30m_as_given(tmp_path):
+    root = artifact(tmp_path, 0, [DILLON])
+    _with_sources_text(root, '{"lidar": 0.25, "dem10m": 0, "dem30m": 0.75, "none": 0}')
+    _c, out = prep(tmp_path)
+    assert tiles_of(out)['cells'][DILLON]['sources'] == {'lidar': 0.25, 'dem10m': 0, 'dem30m': 0.75, 'none': 0}
+
+
+@pytest.mark.parametrize('bad', [
+    '{"lidar": 0, "dem10m": 0, "dem30m": NaN, "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": Infinity, "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": true, "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": "1", "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": [1], "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": {"x": 1}, "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": 1e999, "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": 1.0000001, "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": -0.0001, "none": 0}',
+    '{"lidar": 0, "dem30m": 1, "none": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": 1, "none": 0, "href": 0}',
+    '{"lidar": 0, "dem10m": 0, "dem30m": 0.5, "dem30m": 2, "none": 0}',
+    '[0, 0, 1, 0]',
+])
+def test_the_deploy_refuses_hostile_sources(tmp_path, bad):
+    root = artifact(tmp_path, 0, [DILLON])
+    _with_sources_text(root, bad)
+    with pytest.raises(RuntimeError, match='entry.json is not valid'):
+        prep(tmp_path)

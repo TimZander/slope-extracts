@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0054
 date: 2026-11-26
 decision-makers: the owner ("For now leave empty when no lidar")
 ---
