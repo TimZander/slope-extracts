@@ -1,13 +1,5 @@
 [
   {
-    "id": "adamant",
-    "name": "Adamant Range",
-    "source": "hrdem",
-    "boxes": [
-      { "south": 51.26, "west": -118.49, "north": 51.99, "east": -117.26 }
-    ]
-  },
-  {
     "id": "colorado",
     "name": "Colorado",
     "source": "3dep",
