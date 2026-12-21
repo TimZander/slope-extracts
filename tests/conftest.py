@@ -61,3 +61,10 @@ def no_real_mrdem(monkeypatch, tmp_path):
     """No test fetches the real MRDEM-30: a test that needs it gives a local file; any other read fails."""
     from slope_extracts import sources
     monkeypatch.setattr(sources, 'MRDEM_DTM', str(tmp_path / 'no-mrdem-in-tests.tif'))
+
+
+@pytest.fixture(autouse=True)
+def no_real_reread_wait(monkeypatch):
+    """A live-site re-read waits 20 s between reads (ADR 0056); no test waits for real."""
+    from slope_extracts import publish
+    monkeypatch.setattr(publish, '_sleep', lambda s: None)
