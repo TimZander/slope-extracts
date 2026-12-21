@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "pins": {
+    "slope-extract": {
+      "A live site caught mid-deployment is read again": null,
+      "The check once deployed reads again a manifest that isn't the one deployed": null,
+      "The live manifest is checked, with its tile indexes": "7b7d7be2171ac2b8e4d97099b8cd0100387aeda13ac03f1ceeede8e40fa7b661",
+      "The deploy job checks the live site once deployed": "43d568d485455bfdcf3c47ce45d623919d859a97a8e4e27692e534d43148eee0"
+    }
+  }
+}
