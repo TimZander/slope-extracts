@@ -27,6 +27,7 @@ import secrets
 import shutil
 import stat
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -108,15 +109,51 @@ def get_retried(get, url, limit, attempts=3, delay=1.0):
             time.sleep(delay * 2 ** attempt)
 
 
-def fetch_live(site_url=SITE_URL, get=http_get, first_deploy=False, keep=None, workers=4, retry_delay=1.0):
+# A live site caught mid-deployment is read again: Pages can answer a file of the previous deployment for
+# some seconds after a new one goes live, so a manifest and a tile index can disagree (ADR 0056).
+LIVE_REREAD_WAIT = 20
+LIVE_REREADS = 6
+_sleep = time.sleep
+
+
+class _Mismatch(ValueError):
+    """A manifest and a tile index (or the deployed manifest) that disagree: read again, within bounds."""
+
+
+def fetch_live(site_url=SITE_URL, get=http_get, first_deploy=False, keep=None, workers=4, retry_delay=1.0,
+               expect_manifest=None, sleep=None):
     """The live site as the plan and deploy read it, or None when it has none yet:
     {'version': 1 or 2, 'manifest': doc, 'cells': {cell: entry}} and, for version 1, 'v1_paths'
     ({cell: region it is read from}), for version 2, 'tiles' ({tile: index}). Every file is checked;
-    `keep` receives the bytes read ('manifest', and 'tiles' {tile: bytes}) for the hash tie."""
+    `keep` receives the bytes read ('manifest', and 'tiles' {tile: bytes}) for the hash tie, from the read
+    that passed. A tile index of another size than the manifest gives it, or a manifest that isn't
+    `expect_manifest` (the check once deployed), is read again with the manifest: LIVE_REREAD_WAIT s apart, at
+    most LIVE_REREADS more times ("A live site caught mid-deployment is read again"); nothing else is."""
+    sleep = sleep or _sleep
     keep = {} if keep is None else keep
+    for attempt in range(LIVE_REREADS + 1):
+        got = {}
+        try:
+            live = _fetch_live_once(site_url, get, first_deploy, got, workers, retry_delay, expect_manifest,
+                                    reread=attempt > 0)
+        except _Mismatch as e:
+            if attempt == LIVE_REREADS:
+                raise RuntimeError(f'the live manifest is not valid: {e}')
+            sleep(LIVE_REREAD_WAIT)
+            continue
+        keep.update(got)
+        return live
+
+
+def _fetch_live_once(site_url, get, first_deploy, keep, workers, retry_delay, expect_manifest, reread):
     found, doc = _manifest_doc(site_url, get, first_deploy, keep)
     if not found:
+        if reread:
+            # it answered at the first read: planning as if the site had none would rebuild every cell
+            raise RuntimeError('the live manifest is not valid: manifest.json went missing on a re-read')
         return None
+    if expect_manifest is not None and keep['manifest'] != expect_manifest:
+        raise _Mismatch('manifest.json is not the one deployed')
     try:
         version = doc.get('version') if isinstance(doc, dict) else None
         if version == 1:
@@ -132,7 +169,7 @@ def fetch_live(site_url=SITE_URL, get=http_get, first_deploy=False, keep=None, w
         if status != 200:
             raise ValueError(f'{site.tile_index_path(t)} answered {status}')
         if len(body) != doc['tiles'][t]['indexBytes']:
-            raise ValueError(f'{site.tile_index_path(t)} is {len(body)} bytes, not the {doc["tiles"][t]["indexBytes"]} the manifest gives')
+            raise _Mismatch(f'{site.tile_index_path(t)} is {len(body)} bytes, not the {doc["tiles"][t]["indexBytes"]} the manifest gives')
         return t, body
 
     try:
@@ -142,6 +179,8 @@ def fetch_live(site_url=SITE_URL, get=http_get, first_deploy=False, keep=None, w
         for t, body in bodies.items():
             tiles[t] = json.loads(body)
             cells.update(site.validate_tile_index(tiles[t], t, doc['tiles'][t]))
+    except _Mismatch:
+        raise
     except ValueError as e:
         raise RuntimeError(f'the live manifest is not valid: {e}')
     keep['tiles'] = bodies
@@ -556,7 +595,8 @@ def verify_live(site_dir, site_url=SITE_URL, get=http_get, sleep=None, clock=Non
         if clock() >= deadline:
             raise RuntimeError(f'the live {differs} is not the one deployed after {wait} s; {ROLL_BACK}')
         sleep(interval)
-    live = fetch_live(site_url, get)
+    # after the wait, the manifest read with the tile indexes must be the deployed one too (ADR 0056)
+    live = fetch_live(site_url, get, expect_manifest=waits[0][2], sleep=sleep)
     if live is None or live['version'] != 2:
         raise RuntimeError(f'the live manifest.json is not the version 2 one deployed; {ROLL_BACK}')
     checked = 0

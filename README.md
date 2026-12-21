@@ -6,7 +6,8 @@ MRDEM-30 in Canada, and published as a static site at <https://slope.timzander.c
 
 - **What it builds:** `openspec/specs/slope-extract` (the spec), `docs/decisions/` (why).
 - **How:** `.github/workflows/build.yml` runs every 15 minutes, one run at a time, so runs follow one
-  another (and by hand). It reads the live site past its CDN cache, and builds the covered cells
+  another (and by hand). It reads the live site past its CDN cache (reading the manifest and tile indexes again, 20 s apart and at
+  most 6 more times, when they disagree just after a deployment), and builds the covered cells
   the site lacks, built with an older recipe than its source's (`recipe.current`), or without its current compiled tile, at most 48 per run,
   three per job:
   - `areas.json` lists named areas (Colorado, British Columbia, Wyoming, Utah, Idaho), each with its elevation `source`
