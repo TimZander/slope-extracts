@@ -4,7 +4,7 @@ import json
 import pytest
 
 from slope_extracts import publish, site
-from sitefake import DILLON, URL
+from sitefake import AREAS, DILLON, NEIGHBOUR, OTHER, URL, artifact, live_version, planned_jobs, state_of
 from test_grid import Clock, deployed_live, published, tamper_tile, verify
 
 INDEX = 'tiles/19_-54/index.json'
@@ -130,6 +130,63 @@ def test_the_plan_job_reads_again(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(publish, 'http_get', stale.get)
     assert site.main_plan([]) == 0
     assert waits == [20, 20]
+
+
+# Requirement: A live site caught mid-deployment is read again ("The hash tie uses the read that passed")
+def test_the_deploy_jobs_hash_tie_uses_the_read_that_passed(tmp_path, monkeypatch):
+    live = published(tmp_path, cells=(NEIGHBOUR,))
+    old = live.files[INDEX]
+    artifact(tmp_path, [DILLON])
+    from sitefake import run
+    _c, out = run(tmp_path, live, name='second')
+    live.publish(out)
+    assert live.files[INDEX] != old and len(live.files[INDEX]) != len(old)
+    artifact(tmp_path, [OTHER])
+    stale, waits = Stale(live, INDEX, old, n=1), []
+    monkeypatch.setattr(publish, '_sleep', waits.append)
+    out3 = tmp_path / 'third'
+    publish.assemble(str(tmp_path / 'artifacts'), str(out3), planned_jobs(tmp_path), True, areas=AREAS,
+                     site_url=URL, get=stale.get, log=lambda *_: None, state_dir=str(out3) + '-state',
+                     plan_manifest_version=live_version(live))
+    assert waits == [20]
+    tied = state_of(out3) / 'live' / INDEX
+    assert tied.read_bytes() == live.files[INDEX]
+    assert (state_of(out3) / 'live' / 'manifest.json').read_bytes() == live.files['manifest.json']
+
+
+# Requirement: A live site caught mid-deployment is read again ("A mismatch that lasts", through the plan job)
+def test_the_plan_job_fails_on_a_mismatch_that_lasts(tmp_path, monkeypatch, capsys):
+    live = published(tmp_path)
+    old = grown(live)
+    stale, waits = Stale(live, INDEX, old, n=None), []
+    monkeypatch.setattr(publish, '_sleep', waits.append)
+    monkeypatch.setattr(publish, 'SITE_URL', URL)
+    monkeypatch.setattr(publish, 'http_get', stale.get)
+    assert site.main_plan([]) == 1
+    out, err = capsys.readouterr()
+    assert 'jobs=' not in out and 'the live manifest is not valid' in err and waits == [20] * 6
+
+
+# Requirement: A live site caught mid-deployment is read again ("The manifest gone on a re-read", through the plan job)
+def test_the_plan_job_fails_when_the_manifest_goes_missing(tmp_path, monkeypatch, capsys):
+    live = published(tmp_path)
+    old = grown(live)
+    reads = {'n': 0}
+
+    def get(url, limit):
+        path = url.split('slope.test/', 1)[1].split('?', 1)[0]
+        if path == 'manifest.json':
+            reads['n'] += 1
+            if reads['n'] > 1:
+                return 404, b''
+        if path == INDEX:
+            return 200, old
+        return live.get(url, limit)
+    monkeypatch.setattr(publish, 'SITE_URL', URL)
+    monkeypatch.setattr(publish, 'http_get', get)
+    assert site.main_plan([]) == 1
+    out, err = capsys.readouterr()
+    assert 'jobs=' not in out and 'went missing' in err
 
 
 # Requirement: The check once deployed reads again a manifest that isn't the one deployed
