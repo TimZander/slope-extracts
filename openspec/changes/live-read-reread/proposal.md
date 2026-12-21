@@ -18,6 +18,9 @@ bounded wait-and-reread that still fails when the site stays inconsistent (2026-
 - The deploy job's check once deployed also reads them again when the manifest it reads alongside the
   tile indexes is not the one just deployed, under the same bounds.
 - The bytes kept for the hash tie are those of the read that passed.
+- The edge-cache requirement no longer claims a read past the cache always gets the live deployment's
+  file. The live-manifest requirement is reworded to fit 500 characters (`overview` "is unused", same
+  meaning).
 - No change to the site's files, the cell format, the manifest, or the workflow file.
 
 ## Capabilities

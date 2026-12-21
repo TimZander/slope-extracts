@@ -2,10 +2,10 @@
 
 ### Requirement: A live site caught mid-deployment is read again
 
-When the plan or deploy job reads a tile index whose size isn't the one the manifest gives it, it SHALL
-wait 20 seconds and read the manifest and every tile index again, at most 6 more times, and fail as
-before if the last read still disagrees. No other failure of the live manifest's checks SHALL be read
-again. The bytes kept for the hash tie SHALL be those of the read that passed.
+When the plan or deploy job reads a tile index (at most 4 MiB) whose size isn't the one the manifest gives
+it, it SHALL wait 20 seconds and read the manifest and every tile index again, at most 6 more times, and
+fail as before if the last read still disagrees. A re-read finding no manifest SHALL fail. No other failure
+SHALL be read again. The bytes kept for the hash tie SHALL be those of the read that passed.
 
 #### Scenario: A tile index a version behind
 
@@ -22,6 +22,16 @@ again. The bytes kept for the hash tie SHALL be those of the read that passed.
 - **WHEN** a tile index is never the size the manifest gives it
 - **THEN** the plan job reads 7 times in all, 20 seconds apart, then fails with "the live manifest is not valid" naming that index, and nothing is built
 
+#### Scenario: The manifest gone on a re-read
+
+- **WHEN** the first read finds a tile index a version behind, and the re-read of `manifest.json` answers 404
+- **THEN** the plan job fails with "the live manifest is not valid" rather than planning as if the site had none, and nothing is built
+
+#### Scenario: A tile index over 4 MiB
+
+- **WHEN** a listed tile index answers more than 4 MiB
+- **THEN** the plan job fails at that read, without waiting or reading again
+
 #### Scenario: Another failure is not read again
 
 - **WHEN** a tile index lists a cell outside its tile
@@ -36,7 +46,8 @@ again. The bytes kept for the hash tie SHALL be those of the read that passed.
 
 In the deploy job's check once deployed, a manifest read with the tile indexes that isn't the bytes the
 job deployed SHALL count as a mismatch of "A live site caught mid-deployment is read again": read again
-under the same bounds, and a failure after them.
+under the same bounds, and a failure after them. These re-reads SHALL come after the wait of up to 10
+minutes for the deployed files, not within it.
 
 #### Scenario: The earlier manifest again
 
@@ -110,3 +121,15 @@ otherwise, naming what failed.
 
 - **WHEN** the workflow is read
 - **THEN** the step that checks the live site has no secret in its environment and runs only after the deployment is created
+
+### Requirement: The pipeline reads the live site past its edge cache
+
+Every read of the live site by the plan and deploy jobs (manifest, `hashes.json`, `retry.json`, tile indexes,
+read-back files and the check once deployed) SHALL carry a query string of its own, so the CDN's cache never
+answers it. Just after a deployment, such a read can still get a file of the previous one; "A live site
+caught mid-deployment is read again" covers that.
+
+#### Scenario: A file the CDN still caches
+
+- **WHEN** the CDN still holds a file of the previous deployment and the plan job reads that path
+- **THEN** the request carries a query string, and the plan reads the live deployment's file

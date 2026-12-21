@@ -31,6 +31,11 @@ within a bounded time when the mismatch persists.
   fail at once.
 - Re-reading cell files (`read_back`, and the one cell file per tile that the check once deployed reads).
   No run failed there. Open question 2.
+- Re-reading `hashes.json` or a failure of the hash tie ("The live hashes belong to the live manifest").
+  The deploy job's assembly reads the site its previous run deployed at least minutes earlier, after
+  that run's own build, so it does not meet a deployment mid-propagation; no run failed there.
+- Comparing the tile indexes with the deployed bytes in the check once deployed. A stale index of the
+  same size still passes it, as before this change; D3 only makes the manifest the deployed one.
 - Changing the schedule, the workflow file or anything the site serves.
 
 ## Decisions
@@ -58,7 +63,15 @@ fails about 2 minutes later than today, plus the reads themselves. Why these num
 then calls `fetch_live`. In run 50804945257 that second manifest read got the older manifest again. A
 consistent but older snapshot would then pass the check while checking the wrong deployment. So in the
 check once deployed, a snapshot whose manifest isn't the deployed bytes counts as a mismatch too: it is
-read again under the same bounds, and fails as before after them.
+read again under the same bounds, and fails as before after them. These re-reads come after the
+existing wait of up to 10 minutes for the deployed files, so a deployment that goes live late still gets
+all of them.
+
+### D3a. Over-size and missing files fail at once
+
+A tile index over 4 MiB fails at its read, as today, before any size is compared; it is never re-read.
+A re-read that finds no manifest fails: the first read found one, so planning as if the site had none
+would rebuild every cell.
 
 ### D4. Only standard library, no new configuration
 
