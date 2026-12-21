@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-21
 decision-makers: the owner
 ---
@@ -38,6 +38,9 @@ Chosen option: the whole snapshot, on a size mismatch only, with a 20 s wait and
 - In the check once deployed, the manifest read with the tile indexes must be the deployed bytes (run
   50804945257 got the older manifest again after the wait). Otherwise a consistent but older snapshot
   would pass the check while it checked the wrong deployment.
+
+The owner accepted both open questions of `live-read-reread` on 2026-12-21, as recommended: the bounds
+(20 s apart, at most 6 more reads) and leaving cell files out of the re-read.
 
 ### Consequences
 
