@@ -132,4 +132,4 @@ caught mid-deployment is read again" covers that.
 #### Scenario: A file the CDN still caches
 
 - **WHEN** the CDN still holds a file of the previous deployment and the plan job reads that path
-- **THEN** the request carries a query string, and the plan reads the live deployment's file
+- **THEN** the request carries a query string, so the CDN's cache doesn't answer it
