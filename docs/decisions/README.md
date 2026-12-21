@@ -61,4 +61,4 @@ one. A superseded record stays, with its status set to `superseded by NNNN`.
 | [0053](0053-how-slow-cell-guards-was-run.md) | How slow-cell-guards was run | accepted |
 | [0054](0054-fill-bc-from-mrdem-30.md) | Fill BC's lidar gaps from NRCan's MRDEM-30 (cubic), labelled `dem30m`, `t0-2m` left out without lidar; recipe per source, only BC rebuilds | accepted |
 | [0055](0055-adamant-range-first-for-now.md) | Build the Adamant Range's 15 cells first, through a temporary area first in `areas.json` | accepted |
-| [0056](0056-read-the-live-site-again-mid-deployment.md) | Read the live manifest and tile indexes again, 20 s apart and at most 6 more times, when caught mid-deployment | proposed (bounds await the owner) |
+| [0056](0056-read-the-live-site-again-mid-deployment.md) | Read the live manifest and tile indexes again, 20 s apart and at most 6 more times, when caught mid-deployment | accepted |
